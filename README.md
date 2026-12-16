@@ -3,35 +3,156 @@
 [![PyPI](https://img.shields.io/pypi/v/sound_rs)](https://pypi.org/project/sound-rs/)
 [![Downloads](https://img.shields.io/pypi/dm/sound_rs)](https://pypi.org/project/sound-rs/)
 [![Python](https://img.shields.io/pypi/pyversions/sound_rs)](https://pypi.org/project/sound-rs/)
-[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-blue)](#installation)
-[![Typed](https://img.shields.io/badge/typing-typed-blue)](https://github.com/Neksand/sound_rs/blob/master/sound_rs.pyi)
+[![CI](https://img.shields.io/github/actions/workflow/status/Neksand/sound_rs/ci.yml?branch=master)](https://github.com/Neksand/sound_rs/actions/workflows/ci.yml)
+[![Stars](https://img.shields.io/github/stars/Neksand/sound_rs?style=flat)](https://github.com/Neksand/sound_rs/stargazers)
 [![Docs](https://img.shields.io/badge/docs-neksand.github.io%2Fsound__rs-ff5a36)](https://neksand.github.io/sound_rs/)
 [![License](https://img.shields.io/badge/license-MIT-blue)](https://github.com/Neksand/sound_rs/blob/master/LICENSE)
 
-**sound_rs** is a fast, Rust-powered audio library for Python that I built and
-maintain — decoding with [symphonia](https://github.com/pdeljanov/Symphonia),
-resampling with [rubato](https://github.com/HEnquist/rubato),
-output through [cpal](https://github.com/RustAudio/cpal).
+**Play, stream, decode, record and write audio in Python — without ffmpeg.**
+
+sound_rs is a fast audio library with a Rust core and wheels for Linux, macOS and
+Windows. The decoders are compiled in, so there is no ffmpeg binary, no PortAudio
+install and no libsndfile to wire up. One package covers playback, a seekable
+`Player`, NumPy decoding with resampling, microphone recording, WAV writing, a
+`soundrs` CLI and an MCP server for coding agents.
+
+```bash
+pip install sound_rs
+```
+
+Works with Python 3.10+ (one stable-ABI wheel per platform).
 
 **Documentation:** [neksand.github.io/sound_rs](https://neksand.github.io/sound_rs/) — guides,
-API reference, the `soundrs` command and the benchmark methodology.
+API reference, CLI, benchmark methodology and [migration recipes](https://neksand.github.io/sound_rs/migration.html).
 
-**Latest release:** [0.8.0](https://github.com/Neksand/sound_rs/releases/tag/v0.8.0) — adds
-Opus in Ogg and WebM on pure-Rust Symphonia 0.6, on top of `probe()`, MCP, the streaming
-Decoder and formats. Guides for coding agents:
-[llms.txt](https://neksand.github.io/sound_rs/llms.txt) and [AGENTS.md](https://github.com/Neksand/sound_rs/blob/master/AGENTS.md).
+**Latest release:** [0.8.0](https://github.com/Neksand/sound_rs/releases/tag/v0.8.0) — Opus in Ogg and WebM
+on pure-Rust Symphonia 0.6, on top of `probe()`, the streaming `Decoder`, MCP and the `soundrs` CLI.
+For coding agents: [llms.txt](https://neksand.github.io/sound_rs/llms.txt) and [AGENTS.md](https://github.com/Neksand/sound_rs/blob/master/AGENTS.md).
+
+---
+
+## ⚡ Quick start
+
+```python
+import sound_rs
+
+# Play a file — blocks until it ends, releases the GIL
+sound_rs.play_audio("music.mp3")
+
+# Decode to a float32 NumPy array, shape (frames, channels)
+audio, rate = sound_rs.load("music.flac")
+
+# Or resample to 16 kHz mono in one call for datasets / speech models
+audio, rate = sound_rs.load("music.flac", sample_rate=16000, mono=True)
+
+# Metadata without decoding the whole file
+print(sound_rs.probe("music.m4a"))
+# {'codec': 'aac', 'sample_rate': 44100, 'channels': 2, 'duration_seconds': 213.4, ...}
+```
+
+A persistent player with pause, seek, volume and queueing:
+
+```python
+import sound_rs
+
+with sound_rs.Player() as player:
+    player.play_file("music.flac")   # streams from disk, returns immediately
+    player.volume = 0.7
+    player.seek(42.0)
+    player.pause()
+    player.resume()
+    print(player.position, player.duration)
+    player.enqueue("next.mp3")
+    player.wait()
+```
+
+Record from the microphone and save a take:
+
+```python
+with sound_rs.Recorder() as recorder:
+    audio, rate = recorder.record(5.0)          # float32, (frames, channels)
+    recorder.record_to("take.wav", 5.0)         # record and save PCM16 WAV
+```
+
+No audio hardware to try it? Run the bundled no-device demo:
+
+```bash
+python examples/demo.py
+```
+
+---
+
+## 🤔 Why sound_rs
+
+| | **sound_rs** | soundfile + sounddevice | pydub | playsound / playsound3 |
+|---|---|---|---|---|
+| Formats | WAV, MP3, FLAC, OGG/Vorbis, M4A (AAC/ALAC), Opus (Ogg/WebM), AIFF, CAF | WAV, FLAC, MP3, OGG; no AAC | whatever ffmpeg reads | depends on OS backend |
+| External runtime | none — decoders in the wheel | libsndfile + PortAudio | ffmpeg on `PATH` | OS-specific |
+| Streaming playback, seek, pause | built in | custom `OutputStream` + queue | no seek; extra playback backend | no controls |
+| Recording | yes | yes | no | no |
+| Decode to NumPy + resample | yes, one call | decode only | via ffmpeg | no |
+| Python 3.13 / 3.14 | wheels | wheels | 0.25.1 (2021) needs `audioop-lts` | original unmaintained |
+| CLI + MCP for agents | yes | no | no | no |
+| Editing (cut, mix, export MP3) | **no** | no | yes (via ffmpeg) | no |
+
+The design goal is the 90% job — **play, stream, decode, record and write audio
+reliably, with nothing to install** — rather than a DAW graph or an effects
+library. If you need cutting, mixing and MP3 export, pydub (with ffmpeg) is still
+the right tool; for playback, datasets, recording and WAV output, sound_rs
+replaces a stack of libraries with one wheel.
+
+---
+
+## 🧩 Benchmarks
+
+**Latest local run:** 2026-11-12 on Apple M5 Pro, Python 3.14, against soundfile,
+sounddevice, miniaudio, librosa and pydub — [full report](https://github.com/Neksand/sound_rs/blob/master/bench/REPORT-2026-11-12.md).
+Every measurement runs in its own process; median and p95 over repeated runs;
+competitors decode the same generated files.
+
+| Axis | sound_rs | closest competitor |
+|---|---|---|
+| Import, cold process | **1.0 ms** | 28.3 ms (soundfile) |
+| Metadata, 10 min MP3 | **1.1 ms** | ~32 ms (soundfile) |
+| First sound, 10 min FLAC | **10.2 ms** | 475 ms (soundfile + sounddevice) |
+| Peak RSS, streaming that file | **39 MB** | 252 MB (soundfile + sounddevice) |
+| Playback overhead, 3 s tone | **+26 ms** | +216 ms (sounddevice) |
+| Decode 10 min FLAC | **260 ms** | 278 ms (pydub); 458 ms (soundfile) |
+| Decode 10 min M4A/AAC | **353 ms** | 577 ms (pydub); soundfile unsupported |
+| Batch decode, 2 FLAC files | **260 ms** | 462 ms (soundfile) |
+
+What the numbers do not hide:
+
+- **WAV decode is a memcpy race:** 120 ms vs 113 ms for miniaudio — that is the
+  whole gap.
+- **MP3 decode is ~17% slower than libsndfile** on the 10-minute file (311 vs
+  266 ms, and 296 ms for miniaudio) after removing minimp3 for a single,
+  gapless-correct Symphonia decoder. All are far faster than realtime.
+- **AAC decode is slower than the other formats** (353 ms vs 260 ms for FLAC) but
+  that is still faster than pydub with ffmpeg (577 ms), and libsndfile cannot
+  read M4A/AAC at all.
+- **Timings are one machine, one date.** The [benchmark page](https://neksand.github.io/sound_rs/benchmarks.html)
+  keeps the method, the historical 0.3.0 numbers and the rows where sound_rs loses.
+
+Reproduce it:
+
+```bash
+python bench/run.py                 # sound_rs only
+python bench/run.py --compare       # + soundfile / sounddevice / miniaudio / librosa / pydub
+python bench/run.py --compare --no-audio   # device-free subset
+```
 
 ---
 
 ## 🚀 Features
 
 - **Formats:** WAV (including tested 24-bit PCM), MP3, FLAC, OGG/Vorbis, AAC and ALAC in
-  M4A/MP4, Opus in Ogg/WebM, AIFF and CAF; support depends on the codec and container,
+  M4A/MP4, Opus in Ogg/WebM, AIFF and CAF; support depends on codec and container,
   not just the file extension
 - **Streaming playback:** incremental decoding into a bounded one-second playback ring;
   the full file is not retained in memory, while decoder/filter/process overhead is additional
 - **`Player`:** one output stream stays open — `play_file`, `play_array`, `pause`, `resume`, `seek`,
-  `stop`, `volume`, `position`, `duration`, `paused`
+  `stop`, `volume`, `position`, `duration`, `paused`, `underruns`, `latency`
 - **Decode to NumPy:** `load(path, sample_rate=, mono=, offset=, duration=)` — resample to
   16 kHz mono in one call, or decode only a window
 - **Streaming decoder:** `Decoder(path, block_frames=, sample_rate=, mono=)` iterates
@@ -57,7 +178,7 @@ Decoder and formats. Guides for coding agents:
 - **Errors:** library failures raise `sound_rs.SoundRsError` with a stable `.code`
   (`io`, `format`, `device`, `stalled`, `unsupported`, `usage`)
 - **Tested behavior:** malformed-input mutation tests, quantized fixture hashes and MP3
-  length/level checks, ring-starvation reporting. The full list is on the docs site.
+  length/level checks, ring-starvation reporting. The full list is on the [docs site](https://neksand.github.io/sound_rs/guarantees.html).
 - **No external decoder:** MP3, FLAC, OGG, AAC, Opus, ALAC, AIFF, CAF and WAV decoders are inside the wheel.
   Linux wheels bundle the ALSA runtime; source builds need ALSA development headers. NumPy is
   required for array APIs
@@ -105,15 +226,6 @@ Exit codes: `0` success, `1` runtime failure, `2` bad usage.
 File-path arguments accept `str` or `os.PathLike` (`pathlib.Path`) throughout, including
 `Player.play_file`, `Player.enqueue` and `Recorder.record_to`.
 
-### One-shot playback
-
-```python
-import sound_rs
-
-sound_rs.play_audio("sound.wav")          # blocks, GIL released
-sound_rs.play_audio("sound.mp3", device="MacBook Pro Speakers")
-```
-
 ### The player
 
 ```python
@@ -135,15 +247,6 @@ Create, use and destroy each `Player` or `Recorder` on the same thread. Separate
 can own separate instances. Playback waits release the GIL; preparation and teardown can
 still run while holding it.
 
-### Record
-
-```python
-import sound_rs
-
-with sound_rs.Recorder() as recorder:
-    audio, rate = recorder.record(5.0)     # float32, (frames, channels)
-```
-
 ### Write a file
 
 ```python
@@ -152,9 +255,6 @@ import sound_rs
 audio, rate = sound_rs.load("take.flac")          # (frames, channels)
 sound_rs.write("take.wav", audio, rate, subtype="pcm24")
 raw = sound_rs.write_bytes(audio, rate)            # complete WAV as bytes
-
-with sound_rs.Recorder() as recorder:
-    recorder.record_to("take.wav", 5.0)           # record and save
 ```
 
 Arrays use `(frames, channels)` — the layout `load` returns — so a load/write round-trip
@@ -206,59 +306,10 @@ sound_rs.play_array(np.stack([left, right]), rate)       # 2D, channels first
 sound_rs.play_sine_wave(440.0, 1.0, 44100)
 ```
 
----
+### Coming from another library?
 
-## 🧩 Benchmark
-
-**Latest local run:** 2026-11-12 on Apple M5 Pro, Python 3.14, against soundfile,
-sounddevice, miniaudio, librosa and pydub — [full report](https://github.com/Neksand/sound_rs/blob/master/bench/REPORT-2026-11-12.md).
-
-Every measurement runs in its own process: peak RSS is process-wide, so timing
-and memory cannot share one. Median and p95 over repeated runs, competitors run
-side by side on the same files.
-
-```bash
-python bench/run.py                 # sound_rs only
-python bench/run.py --compare       # + soundfile / sounddevice / miniaudio / librosa / pydub when installed
-python bench/run.py --reps 9
-```
-
-**Historical 0.3.0 measurements:** Apple M5 Pro, macOS 26.6.2, Python 3.14.7, release
-build (`lto = "fat"`, `opt-level = 3`). Competitors: libsndfile 1.2
-(`soundfile` 0.14), PortAudio (`sounddevice`). Corpus: 3 s and 10 min stereo
-44.1 kHz, generated by the harness.
-
-The tables below are historical measurements, not performance guarantees for a current device.
-The [0.3.0 report](https://github.com/Neksand/sound_rs/blob/master/docs/reports/0.3.0-report.md) records the original run; the
-[current engineering report](https://github.com/Neksand/sound_rs/blob/master/docs/reports/FINAL_ENGINEERING_REPORT.md) separates newly executed
-headless measurements from device tests that were not rerun.
-
-**Historical scoreboard:**
-
-| axis | sound_rs | best competitor | ratio |
-|---|---|---|---|
-| import | 1.1 ms | 31.8 ms (soundfile) | 29× |
-| metadata (60 s file) | 1.2 ms | 31.7 ms (soundfile) | 26× |
-| decode WAV | 130 ms | 157 ms | 1.2× |
-| decode FLAC | 265 ms | 455 ms | 1.7× |
-| decode MP3 | 241 ms | 268 ms | 1.1× |
-| decode AAC | 349 ms | not supported | — |
-| time to first sound (10 min) | 11 ms | 302 ms | 27× |
-| peak RAM (10 min file) | 43 MB | 255 MB | 6× |
-| playback overhead | 30 ms | 241 ms | 8× |
-| batch decode (2 files) | 177 ms | 299 ms | 1.7× |
-
-Detailed original timings and validation are retained in the linked historical report.
-
-What the numbers do not hide:
-
-- **MP3 alignment:** the 0.3.0 table above used minimp3 and had a 47-sample
-  offset. The current Symphonia path aligns with ffmpeg at lag 0 on the committed
-  fixture; the historical timings remain unchanged.
-- **WAV decode is a memcpy race** with libsndfile; the gap there is small by
-  nature, the real wins are FLAC, metadata, memory and latency.
-- **AAC decoding is slower than everything else** — it is a newer, less tuned
-  decoder — but libsndfile cannot read AAC at all.
+[Side-by-side migration recipes](https://neksand.github.io/sound_rs/migration.html) for
+sounddevice, soundfile, pydub and playsound live in the docs.
 
 ---
 
@@ -275,9 +326,9 @@ What the numbers do not hide:
 | ✅ 7 | Queues and live input | `enqueue`, `begin_feed`/`feed` |
 | ✅ 8 | Datasets | `load(..., sample_rate=16000, mono=True)`, parallel `load_many` |
 | ✅ 9 | Writing files | `write`, `Recorder.record_to`, PCM16/PCM24/float32 WAV |
+| ✅ 10 | Opus and metadata | Opus in Ogg/WebM, `probe()`, continuous fed resampling |
 | Under investigation | Hot-swap on disconnect | Requires device-backed recovery and cancellation tests on each OS |
 | Planned | Editing and level analysis | Frame-first slice/join/gain/fade/normalize/RMS/peak with numerical semantics |
-| ✅ 10 | Continuous fed resampling | Filter state retained across feed blocks; `end_feed` flushes the tail with exact frame counts |
 | Planned | Incremental disk recording | Bounded memory and correct WAV finalization on errors/cancel |
 | Under investigation | FFT/STFT, filters and synthesis | Independent numerical references and documented axes/latency |
 
@@ -301,9 +352,10 @@ python docs/check_api.py        # every public name is documented
 python docs/check_site.py       # links, anchors, search, sitemap, Markdown and llms
 python -m unittest discover -s tests -p 'test_*.py'
 python3 docs/_build.py          # docs site, llms.txt and .md pages
-python bench/run.py --compare --report bench/REPORT.md
 python bench/run.py --compare --no-audio  # reproducible device-free subset
 ```
+
+Contributions are welcome — see [CONTRIBUTING.md](https://github.com/Neksand/sound_rs/blob/master/CONTRIBUTING.md).
 
 ---
 
@@ -319,11 +371,13 @@ python bench/run.py --compare --no-audio  # reproducible device-free subset
 ## 👨‍💻 Author
 
 **Nurassyl Mussainov**
-Kazakhstan 🇰🇿
-Python / Rust Developer
+Kazakhstan 🇰🇿 — Python / Rust Developer
 
 🔗 GitHub: [Neksand](https://github.com/Neksand)
-📦 PyPI: [sound_rs](https://pypi.org/project/sound_rs)
+📦 PyPI: [sound_rs](https://pypi.org/project/sound-rs/)
+
+If sound_rs saves you from installing ffmpeg or wiring three libraries together, a ⭐ on
+[GitHub](https://github.com/Neksand/sound_rs) helps other people find it.
 
 ---
 

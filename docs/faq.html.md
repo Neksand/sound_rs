@@ -1,6 +1,6 @@
-# Troubleshooting
+# Troubleshooting and FAQ
 
-What to check when there is no sound, no device, or a call that blocks longer than expected.
+Common questions — including playing MP3 without ffmpeg and moving from pydub — plus what to check when there is no sound, no device, or a call that blocks longer than expected.
 
 ## No sound
 
@@ -81,6 +81,41 @@ samples = samples.astype(np.float32)          # required
 sound_rs.play_array(samples, 48000)
 ```
 
-## Intel Macs and ARM Linux
+## Intel Macs, ARM Linux and other platforms
 
-Only macOS arm64, Windows amd64 and Linux x86_64 have wheels. Elsewhere pip builds from source, which needs Rust. `pip install sound_rs --no-binary sound_rs` forces that path if a stale wheel is being picked up.
+Wheels cover Linux x86_64 and aarch64 (glibc), Linux x86_64 (musl), Windows amd64, macOS arm64 and macOS Intel. Other platforms build from source, which needs Rust and the ALSA development headers on Linux. `pip install sound_rs --no-binary sound_rs` forces that path if a stale wheel is being picked up.
+
+## How do I play an MP3 in Python without ffmpeg?
+
+```bash
+pip install sound_rs
+```
+
+```
+import sound_rs
+
+sound_rs.play_audio("track.mp3")
+```
+
+MP3, FLAC, WAV, OGG/Vorbis, M4A/AAC/ALAC, Opus, AIFF and CAF decoders are compiled into the wheel. Nothing is spawned as a subprocess and no ffmpeg binary is needed. Use `sound_rs.Player` for pause, seek and volume, or `sound_rs.load` to get a float32 NumPy array.
+
+## Is sound_rs a pydub replacement?
+
+For playback and decoding, yes — and it does not need ffmpeg. The trade is that sound_rs does not cut, mix or export MP3/FLAC; it writes WAV (PCM16, PCM24, float32). For major editing workflows pydub with ffmpeg remains the right tool. For the common cases see the [pydub migration recipe](migration.html#pydub).
+
+## How do I convert an audio file to WAV?
+
+```bash
+soundrs convert track.m4a track.wav --subtype pcm24
+```
+
+```
+import sound_rs
+
+audio, rate = sound_rs.load("track.m4a")
+sound_rs.write("track.wav", audio, rate, subtype="pcm24")
+```
+
+## Do I need NumPy?
+
+Array APIs (`load`, `write`, `play_array`, `Recorder.record`) need NumPy; install it with `pip install 'sound_rs[numpy]'`. `play_audio`, `Player.play_file`, `probe`, the CLI and the MCP server are usable without writing any array code.

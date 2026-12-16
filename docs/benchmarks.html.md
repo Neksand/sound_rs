@@ -1,8 +1,6 @@
 # Benchmarks
 
-Historical 0.3.0 measurements with the method next to them, including rows where the library is slower. These device measurements were not rerun during the current headless engineering validation and are not performance guarantees.
-
-Current local comparison (2026-11-12): soundfile, sounddevice, miniaudio, librosa and pydub on an Apple M5 Pro — [full report](https://github.com/Neksand/sound_rs/blob/master/bench/REPORT-2026-11-12.md).
+Measured against soundfile, sounddevice, miniaudio, librosa and pydub — including the rows where sound_rs is slower. Numbers are one machine on one date, not performance guarantees.
 
 ## Method
 
@@ -12,9 +10,32 @@ Current local comparison (2026-11-12): soundfile, sounddevice, miniaudio, libros
 
 - Correctness is checked in the same run: decoded PCM is compared with libsndfile.
 
-- Hardware: Apple M5 Pro, macOS 26.6.2, Python 3.14.7, release build with `lto = "fat"` and `opt-level = 3`.
+- Hardware: Apple M5 Pro, 24 GB, macOS 26.6.2, Python 3.14.7, release build with `lto = "fat"` and `opt-level = 3`.
 
-## Scoreboard
+- Current run (2026-11-12, reps=10): [full report](https://github.com/Neksand/sound_rs/blob/master/bench/REPORT-2026-11-12.md). Competitors: soundfile 0.14 (libsndfile 1.2.2), sounddevice 0.5.6 (PortAudio), miniaudio 1.73, librosa 0.11, pydub 0.25.1 with ffmpeg.
+
+## Scoreboard (2026-11-12)
+
+| Scenario | sound_rs | Closest competitor | Note |
+|---|---|---|---|
+| Import, cold process | 1.0 ms | 28.3 ms (soundfile) | sounddevice 57.2 ms, miniaudio 36.8 ms |
+| Metadata, 10 min MP3 | 1.1 ms | ~32 ms (soundfile) | header/probe path |
+| Decode 10 min WAV | 120 ms | 113 ms (miniaudio) | soundfile 148 ms, pydub 116 ms |
+| Decode 10 min FLAC | 260 ms | 278 ms (pydub) | soundfile 458 ms, librosa 608 ms |
+| Decode 10 min AAC/M4A | 353 ms | 577 ms (pydub) | soundfile/miniaudio/librosa cannot read M4A |
+| Decode 10 min MP3 | 311 ms | 266 ms (soundfile) | miniaudio 296 ms, pydub 598 ms |
+| First sound, 10 min FLAC | 10.2 ms | 475 ms (soundfile + sounddevice) | streaming, 39 MB RSS |
+| Playback overhead, 3 s tone | +26 ms | +216 ms (sounddevice) | Player keeps the device open |
+| Batch decode, 2 FLAC files | 260 ms | 462 ms (soundfile) | load_many  parallel |
+| Batch scaling, 8 short FLAC | 36 → 2 ms | — | 1 → 8 threads |
+| Peak RSS, streaming | 39 MB | 252 MB (soundfile + sounddevice) | process-wide |
+| Soak, 200 plays | +2.0 MB | — | RSS 47 → 49 MB |
+
+MP3 decode is ~17% slower than libsndfile on this file (311 vs 266 ms) because minimp3 was removed for a single, gapless-correct Symphonia decoder; both are far faster than realtime. WAV decode is a memcpy race with libsndfile/miniaudio, and AAC is slower than FLAC/MP3 — though libsndfile cannot decode AAC at all.
+
+## Historical 0.3.0 scoreboard
+
+Kept for comparison with the original [0.3.0 report](https://github.com/Neksand/sound_rs/blob/master/docs/reports/0.3.0-report.md). These are not current numbers.
 
 | Axis | sound_rs | Competitor | Ratio |
 |---|---|---|---|
@@ -29,7 +50,7 @@ Current local comparison (2026-11-12): soundfile, sounddevice, miniaudio, libros
 | Playback overhead, 3 s tone | 30 ms | 241 ms | 8× |
 | Batch decode, 2 FLAC files | 177 ms | 299 ms | 1.7× |
 
-## Decode detail
+## Historical decode detail
 
 60 seconds of stereo 44.1 kHz, median and p95 over seven runs.
 

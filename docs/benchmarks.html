@@ -5,12 +5,26 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Benchmarks — sound_rs docs</title>
 <meta name="description" content="How sound_rs compares with soundfile, sounddevice, miniaudio, librosa and pydub: methodology, full tables, and the cases where it loses.">
+<meta name="author" content="Nurassyl Mussainov">
+<meta name="theme-color" content="#08090b">
 <link rel="canonical" href="https://neksand.github.io/sound_rs/benchmarks.html">
 <link rel="alternate" type="text/markdown" href="benchmarks.html.md">
 <link rel="describedby" href="llms.txt">
+<meta property="og:site_name" content="sound_rs docs">
+<meta property="og:url" content="https://neksand.github.io/sound_rs/benchmarks.html">
 <meta property="og:title" content="Benchmarks — sound_rs docs">
 <meta property="og:description" content="How sound_rs compares with soundfile, sounddevice, miniaudio, librosa and pydub: methodology, full tables, and the cases where it loses.">
 <meta property="og:type" content="article">
+<meta property="og:image" content="https://neksand.github.io/sound_rs/assets/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="sound_rs — audio for Python, without ffmpeg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Benchmarks — sound_rs docs">
+<meta name="twitter:description" content="How sound_rs compares with soundfile, sounddevice, miniaudio, librosa and pydub: methodology, full tables, and the cases where it loses.">
+<meta name="twitter:image" content="https://neksand.github.io/sound_rs/assets/card.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "sound_rs", "applicationCategory": "DeveloperApplication", "operatingSystem": "Linux, macOS, Windows", "programmingLanguage": "Python", "license": "https://opensource.org/licenses/MIT", "url": "https://neksand.github.io/sound_rs/", "downloadUrl": "https://pypi.org/project/sound-rs/", "sameAs": ["https://github.com/Neksand/sound_rs", "https://pypi.org/project/sound-rs/"], "description": "Fast Rust audio for Python: play, stream, decode, record and write MP3, FLAC, WAV, M4A and Opus without ffmpeg.", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}</script>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="assets/style.css">
 <script src="assets/app.js" defer></script>
 </head>
@@ -26,16 +40,14 @@
   </nav>
 </header>
 <div class="shell">
-  <nav class="side" aria-label="Documentation"><details open><summary>Contents</summary><div class="side-body"><h2>Start</h2><a href="index.html">Overview</a><a href="install.html">Installation</a><a href="quickstart.html">Quickstart</a><a href="cli.html">Command line</a><h2>Guides</h2><a href="player.html">The player</a><a href="streaming.html">Streaming and memory</a><a href="formats.html">Formats and gapless</a><a href="numpy.html">NumPy and arrays</a><a href="datasets.html">Datasets and ML</a><a href="recording.html">Recording</a><a href="writing.html">Writing WAV files</a><a href="migration.html">Coming from another library</a><h2>Reference</h2><a href="api.html">API reference</a><a href="benchmarks.html" aria-current="page">Benchmarks</a><a href="guarantees.html">Guarantees</a><a href="faq.html">Troubleshooting</a><a href="changelog.html">Changelog</a></div></details></nav>
+  <nav class="side" aria-label="Documentation"><details open><summary>Contents</summary><div class="side-body"><h2>Start</h2><a href="index.html">Overview</a><a href="install.html">Installation</a><a href="quickstart.html">Quickstart</a><a href="cli.html">Command line</a><h2>Guides</h2><a href="player.html">The player</a><a href="streaming.html">Streaming and memory</a><a href="formats.html">Formats and gapless</a><a href="numpy.html">NumPy and arrays</a><a href="datasets.html">Datasets and ML</a><a href="recording.html">Recording</a><a href="writing.html">Writing WAV files</a><a href="migration.html">Migrating from other libraries</a><h2>Reference</h2><a href="api.html">API reference</a><a href="benchmarks.html" aria-current="page">Benchmarks</a><a href="guarantees.html">Guarantees</a><a href="faq.html">Troubleshooting</a><a href="changelog.html">Changelog</a></div></details></nav>
   <main id="main">
 
 <p class="kicker">10 · Reference</p>
 <h1>Benchmarks</h1>
-<p class="lead">Historical 0.3.0 measurements with the method next to them, including rows
-where the library is slower. These device measurements were not rerun during the current
-headless engineering validation and are not performance guarantees.</p>
-<p>Current local comparison (2026-11-12): soundfile, sounddevice, miniaudio, librosa and
-pydub on an Apple M5 Pro — <a href="https://github.com/Neksand/sound_rs/blob/master/bench/REPORT-2026-11-12.md">full report</a>.</p>
+<p class="lead">Measured against soundfile, sounddevice, miniaudio, librosa and pydub —
+including the rows where sound_rs is slower. Numbers are one machine on one date, not
+performance guarantees.</p>
 
 <h2 id="method">Method</h2>
 <ul>
@@ -44,11 +56,37 @@ pydub on an Apple M5 Pro — <a href="https://github.com/Neksand/sound_rs/blob/m
   <li>Median and p95 over repeated runs; the corpus is generated by the harness so it is
       reproducible.</li>
   <li>Correctness is checked in the same run: decoded PCM is compared with libsndfile.</li>
-  <li>Hardware: Apple M5 Pro, macOS 26.6.2, Python 3.14.7, release build with
+  <li>Hardware: Apple M5 Pro, 24 GB, macOS 26.6.2, Python 3.14.7, release build with
       <code>lto = "fat"</code> and <code>opt-level = 3</code>.</li>
+  <li>Current run (2026-11-12, reps=10): <a href="https://github.com/Neksand/sound_rs/blob/master/bench/REPORT-2026-11-12.md">full report</a>.
+      Competitors: soundfile 0.14 (libsndfile 1.2.2), sounddevice 0.5.6 (PortAudio),
+      miniaudio 1.73, librosa 0.11, pydub 0.25.1 with ffmpeg.</li>
 </ul>
 
-<h2 id="scoreboard">Scoreboard</h2>
+<h2 id="scoreboard">Scoreboard (2026-11-12)</h2>
+<table>
+  <tr><th>Scenario</th><th class="num">sound_rs</th><th class="num">Closest competitor</th><th>Note</th></tr>
+  <tr><td>Import, cold process</td><td class="num"><strong>1.0 ms</strong></td><td class="num">28.3 ms (soundfile)</td><td>sounddevice 57.2 ms, miniaudio 36.8 ms</td></tr>
+  <tr><td>Metadata, 10 min MP3</td><td class="num"><strong>1.1 ms</strong></td><td class="num">~32 ms (soundfile)</td><td>header/probe path</td></tr>
+  <tr><td>Decode 10 min WAV</td><td class="num">120 ms</td><td class="num"><strong>113 ms (miniaudio)</strong></td><td>soundfile 148 ms, pydub 116 ms</td></tr>
+  <tr><td>Decode 10 min FLAC</td><td class="num"><strong>260 ms</strong></td><td class="num">278 ms (pydub)</td><td>soundfile 458 ms, librosa 608 ms</td></tr>
+  <tr><td>Decode 10 min AAC/M4A</td><td class="num"><strong>353 ms</strong></td><td class="num">577 ms (pydub)</td><td>soundfile/miniaudio/librosa cannot read M4A</td></tr>
+  <tr><td>Decode 10 min MP3</td><td class="num">311 ms</td><td class="num"><strong>266 ms (soundfile)</strong></td><td>miniaudio 296 ms, pydub 598 ms</td></tr>
+  <tr><td>First sound, 10 min FLAC</td><td class="num"><strong>10.2 ms</strong></td><td class="num">475 ms (soundfile + sounddevice)</td><td>streaming, 39 MB RSS</td></tr>
+  <tr><td>Playback overhead, 3 s tone</td><td class="num"><strong>+26 ms</strong></td><td class="num">+216 ms (sounddevice)</td><td>Player keeps the device open</td></tr>
+  <tr><td>Batch decode, 2 FLAC files</td><td class="num"><strong>260 ms</strong></td><td class="num">462 ms (soundfile)</td><td><code>load_many</code> parallel</td></tr>
+  <tr><td>Batch scaling, 8 short FLAC</td><td class="num"><strong>36 → 2 ms</strong></td><td class="num">—</td><td>1 → 8 threads</td></tr>
+  <tr><td>Peak RSS, streaming</td><td class="num"><strong>39 MB</strong></td><td class="num">252 MB (soundfile + sounddevice)</td><td>process-wide</td></tr>
+  <tr><td>Soak, 200 plays</td><td class="num"><strong>+2.0 MB</strong></td><td class="num">—</td><td>RSS 47 → 49 MB</td></tr>
+</table>
+<p>MP3 decode is ~17% slower than libsndfile on this file (311 vs 266 ms) because minimp3
+was removed for a single, gapless-correct Symphonia decoder; both are far faster than
+realtime. WAV decode is a memcpy race with libsndfile/miniaudio, and AAC is slower than
+FLAC/MP3 — though libsndfile cannot decode AAC at all.</p>
+
+<h2 id="historical">Historical 0.3.0 scoreboard</h2>
+<p>Kept for comparison with the original <a href="https://github.com/Neksand/sound_rs/blob/master/docs/reports/0.3.0-report.md">0.3.0 report</a>.
+These are not current numbers.</p>
 <table>
   <tr><th>Axis</th><th class="num">sound_rs</th><th class="num">Competitor</th><th class="num">Ratio</th></tr>
   <tr><td>Import, cold process</td><td class="num"><strong>1.1 ms</strong></td><td class="num">31.8 ms (soundfile)</td><td class="num">29×</td></tr>
@@ -63,7 +101,7 @@ pydub on an Apple M5 Pro — <a href="https://github.com/Neksand/sound_rs/blob/m
   <tr><td>Batch decode, 2 FLAC files</td><td class="num"><strong>177 ms</strong></td><td class="num">299 ms</td><td class="num">1.7×</td></tr>
 </table>
 
-<h2 id="decode">Decode detail</h2>
+<h2 id="decode">Historical decode detail</h2>
 <p>60 seconds of stereo 44.1 kHz, median and p95 over seven runs.</p>
 <table>
   <tr><th>Format</th><th class="num">sound_rs</th><th class="num">libsndfile</th><th>PCM check</th></tr>
@@ -105,7 +143,7 @@ run takes about three minutes on the machine above.</p>
 
 <div class="next"><a href="api.html">← API reference</a><a href="guarantees.html">Guarantees →</a></div>
   </main>
-  <aside class="toc"><h2>On this page</h2><a href="#method">Method</a><a href="#scoreboard">Scoreboard</a><a href="#decode">Decode detail</a><a href="#memory">Playback and memory</a><a href="#reproduce">Reproduce it</a><a href="#caveats">Where it loses</a></aside>
+  <aside class="toc"><h2>On this page</h2><a href="#method">Method</a><a href="#scoreboard">Scoreboard (2026-11-12)</a><a href="#historical">Historical 0.3.0 scoreboard</a><a href="#decode">Historical decode detail</a><a href="#memory">Playback and memory</a><a href="#reproduce">Reproduce it</a><a href="#caveats">Where it loses</a></aside>
 </div>
 <footer>
   <span>sound_rs v0.8.0 — MIT</span>

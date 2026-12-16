@@ -4,16 +4,19 @@ build-backend = "maturin"
 
 [project]
 name = "sound_rs"
-description = "Fast Rust audio for Python: play and stream MP3, FLAC, WAV, OGG, M4A and Opus without ffmpeg"
+description = "Fast Rust audio for Python: play, stream, decode, record and write MP3, FLAC, WAV, M4A and Opus without ffmpeg"
 requires-python = ">=3.10"
 keywords = [
-    "audio", "playback", "player", "streaming", "mp3", "flac", "wav", "aac",
-    "m4a", "ogg", "opus", "webm", "numpy", "resampling", "rust", "pyo3", "sound", "dsp",
+    "audio", "playback", "player", "streaming", "recording", "microphone",
+    "mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "webm", "aiff", "alac",
+    "audio-converter", "audio-recorder", "ffmpeg-free", "numpy", "resampling",
+    "rust", "pyo3", "cli", "mcp", "typed", "dsp",
 ]
 license = { text = "MIT" }
 readme = "README.md"
 classifiers = [
     "Development Status :: 4 - Beta",
+    "Environment :: Console",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Operating System :: MacOS",
@@ -28,12 +31,13 @@ classifiers = [
     "Programming Language :: Python :: Implementation :: CPython",
     "Programming Language :: Rust",
     "Topic :: Multimedia :: Sound/Audio",
+    "Topic :: Multimedia :: Sound/Audio :: Capture/Recording",
     "Topic :: Multimedia :: Sound/Audio :: Players",
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Typing :: Typed",
 ]
 dynamic = ["version"]
-urls = { "Homepage" = "https://pypi.org/project/sound-rs/", "Repository" = "https://github.com/Neksand/sound_rs", "Issues" = "https://github.com/Neksand/sound_rs/issues", "Changelog" = "https://github.com/Neksand/sound_rs/releases", "Documentation" = "https://neksand.github.io/sound_rs/", "Source" = "https://github.com/Neksand/sound_rs" }
+urls = { "Homepage" = "https://pypi.org/project/sound-rs/", "Repository" = "https://github.com/Neksand/sound_rs", "Issues" = "https://github.com/Neksand/sound_rs/issues", "Changelog" = "https://neksand.github.io/sound_rs/changelog.html", "Documentation" = "https://neksand.github.io/sound_rs/", "Source" = "https://github.com/Neksand/sound_rs" }
 
 [project.scripts]
 soundrs = "sound_rs:cli"

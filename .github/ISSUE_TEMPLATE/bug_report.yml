@@ -1,0 +1,53 @@
+name: Bug report
+description: Something crashed, returned wrong audio, or did not work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. The smallest reproducible file or snippet helps a lot.
+        For general problems, check the [troubleshooting FAQ](https://neksand.github.io/sound_rs/faq.html) first.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: Code and, if relevant, the format/codec of the audio file.
+      render: python
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: sound_rs version
+      description: Output of `python -c "import sound_rs; print(sound_rs.__version__)"`
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS, architecture and Python version
+      placeholder: macOS 15 arm64, Python 3.12.4
+    validations:
+      required: true
+  - type: textarea
+    id: traceback
+    attributes:
+      label: Traceback or logs
+      description: Full traceback or `SoundRsError.code` if available.
+      render: text
+  - type: dropdown
+    id: device
+    attributes:
+      label: Does it involve an audio device?
+      options:
+        - Decoding / decoding to NumPy / metadata only
+        - Playback
+        - Recording
+        - Not sure

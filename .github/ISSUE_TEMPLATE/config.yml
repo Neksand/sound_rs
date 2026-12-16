@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://neksand.github.io/sound_rs/
+    about: Guides, API reference, CLI and migration recipes.
+  - name: Troubleshooting and FAQ
+    url: https://neksand.github.io/sound_rs/faq.html
+    about: No sound, busy device, Linux audio, Jupyter, asyncio and common questions.
+  - name: Security report
+    url: https://github.com/Neksand/sound_rs/security/advisories/new
+    about: Report a vulnerability privately.

@@ -3,14 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Troubleshooting — sound_rs docs</title>
-<meta name="description" content="Common sound_rs problems: no sound, busy device, ALSA and PipeWire on Linux, Jupyter, asyncio, and why the first play is slower.">
+<title>Troubleshooting and FAQ — sound_rs docs</title>
+<meta name="description" content="Common sound_rs problems and questions: play an MP3 in Python without ffmpeg, pydub migration, no sound, busy device, ALSA and PipeWire on Linux, Jupyter and asyncio.">
+<meta name="author" content="Nurassyl Mussainov">
+<meta name="theme-color" content="#08090b">
 <link rel="canonical" href="https://neksand.github.io/sound_rs/faq.html">
 <link rel="alternate" type="text/markdown" href="faq.html.md">
 <link rel="describedby" href="llms.txt">
-<meta property="og:title" content="Troubleshooting — sound_rs docs">
-<meta property="og:description" content="Common sound_rs problems: no sound, busy device, ALSA and PipeWire on Linux, Jupyter, asyncio, and why the first play is slower.">
+<meta property="og:site_name" content="sound_rs docs">
+<meta property="og:url" content="https://neksand.github.io/sound_rs/faq.html">
+<meta property="og:title" content="Troubleshooting and FAQ — sound_rs docs">
+<meta property="og:description" content="Common sound_rs problems and questions: play an MP3 in Python without ffmpeg, pydub migration, no sound, busy device, ALSA and PipeWire on Linux, Jupyter and asyncio.">
 <meta property="og:type" content="article">
+<meta property="og:image" content="https://neksand.github.io/sound_rs/assets/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="sound_rs — audio for Python, without ffmpeg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Troubleshooting and FAQ — sound_rs docs">
+<meta name="twitter:description" content="Common sound_rs problems and questions: play an MP3 in Python without ffmpeg, pydub migration, no sound, busy device, ALSA and PipeWire on Linux, Jupyter and asyncio.">
+<meta name="twitter:image" content="https://neksand.github.io/sound_rs/assets/card.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "sound_rs", "applicationCategory": "DeveloperApplication", "operatingSystem": "Linux, macOS, Windows", "programmingLanguage": "Python", "license": "https://opensource.org/licenses/MIT", "url": "https://neksand.github.io/sound_rs/", "downloadUrl": "https://pypi.org/project/sound-rs/", "sameAs": ["https://github.com/Neksand/sound_rs", "https://pypi.org/project/sound-rs/"], "description": "Fast Rust audio for Python: play, stream, decode, record and write MP3, FLAC, WAV, M4A and Opus without ffmpeg.", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}</script>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="assets/style.css">
 <script src="assets/app.js" defer></script>
 </head>
@@ -26,12 +40,13 @@
   </nav>
 </header>
 <div class="shell">
-  <nav class="side" aria-label="Documentation"><details open><summary>Contents</summary><div class="side-body"><h2>Start</h2><a href="index.html">Overview</a><a href="install.html">Installation</a><a href="quickstart.html">Quickstart</a><a href="cli.html">Command line</a><h2>Guides</h2><a href="player.html">The player</a><a href="streaming.html">Streaming and memory</a><a href="formats.html">Formats and gapless</a><a href="numpy.html">NumPy and arrays</a><a href="datasets.html">Datasets and ML</a><a href="recording.html">Recording</a><a href="writing.html">Writing WAV files</a><a href="migration.html">Coming from another library</a><h2>Reference</h2><a href="api.html">API reference</a><a href="benchmarks.html">Benchmarks</a><a href="guarantees.html">Guarantees</a><a href="faq.html" aria-current="page">Troubleshooting</a><a href="changelog.html">Changelog</a></div></details></nav>
+  <nav class="side" aria-label="Documentation"><details open><summary>Contents</summary><div class="side-body"><h2>Start</h2><a href="index.html">Overview</a><a href="install.html">Installation</a><a href="quickstart.html">Quickstart</a><a href="cli.html">Command line</a><h2>Guides</h2><a href="player.html">The player</a><a href="streaming.html">Streaming and memory</a><a href="formats.html">Formats and gapless</a><a href="numpy.html">NumPy and arrays</a><a href="datasets.html">Datasets and ML</a><a href="recording.html">Recording</a><a href="writing.html">Writing WAV files</a><a href="migration.html">Migrating from other libraries</a><h2>Reference</h2><a href="api.html">API reference</a><a href="benchmarks.html">Benchmarks</a><a href="guarantees.html">Guarantees</a><a href="faq.html" aria-current="page">Troubleshooting</a><a href="changelog.html">Changelog</a></div></details></nav>
   <main id="main">
 
 <p class="kicker">11 · Reference</p>
-<h1>Troubleshooting</h1>
-<p class="lead">What to check when there is no sound, no device, or a call that blocks longer
+<h1>Troubleshooting and FAQ</h1>
+<p class="lead">Common questions — including playing MP3 without ffmpeg and moving from
+pydub — plus what to check when there is no sound, no device, or a call that blocks longer
 than expected.</p>
 
 <h2 id="no-sound">No sound</h2>
@@ -96,14 +111,42 @@ other library's gapless handling. See <a href="formats.html#gapless">Formats and
 <pre data-lang=""><code>samples = (0.2 * np.sin(2 * np.pi * 440 * np.arange(48000) / 48000))
 samples = samples.astype(np.float32)          # required
 sound_rs.play_array(samples, 48000)</code></pre>
-<h2 id="m1">Intel Macs and ARM Linux</h2>
-<p>Only macOS arm64, Windows amd64 and Linux x86_64 have wheels. Elsewhere pip builds from
-source, which needs Rust. <code>pip install sound_rs --no-binary sound_rs</code> forces that
-path if a stale wheel is being picked up.</p>
+<h2 id="m1">Intel Macs, ARM Linux and other platforms</h2>
+<p>Wheels cover Linux x86_64 and aarch64 (glibc), Linux x86_64 (musl), Windows amd64,
+macOS arm64 and macOS Intel. Other platforms build from source, which needs Rust and the
+ALSA development headers on Linux. <code>pip install sound_rs --no-binary sound_rs</code>
+forces that path if a stale wheel is being picked up.</p>
+
+<h2 id="play-mp3">How do I play an MP3 in Python without ffmpeg?</h2>
+<pre data-lang="bash"><code>pip install sound_rs</code></pre><pre data-lang=""><code>import sound_rs
+
+sound_rs.play_audio(&quot;track.mp3&quot;)</code></pre>
+<p>MP3, FLAC, WAV, OGG/Vorbis, M4A/AAC/ALAC, Opus, AIFF and CAF decoders are compiled into
+the wheel. Nothing is spawned as a subprocess and no ffmpeg binary is needed. Use
+<code>sound_rs.Player</code> for pause, seek and volume, or <code>sound_rs.load</code> to
+get a float32 NumPy array.</p>
+
+<h2 id="pydub">Is sound_rs a pydub replacement?</h2>
+<p>For playback and decoding, yes — and it does not need ffmpeg. The trade is that sound_rs
+does not cut, mix or export MP3/FLAC; it writes WAV (PCM16, PCM24, float32). For major
+editing workflows pydub with ffmpeg remains the right tool. For the common cases see the
+<a href="migration.html#pydub">pydub migration recipe</a>.</p>
+
+<h2 id="convert">How do I convert an audio file to WAV?</h2>
+<pre data-lang="bash"><code>soundrs convert track.m4a track.wav --subtype pcm24</code></pre><pre data-lang=""><code>import sound_rs
+
+audio, rate = sound_rs.load(&quot;track.m4a&quot;)
+sound_rs.write(&quot;track.wav&quot;, audio, rate, subtype=&quot;pcm24&quot;)</code></pre>
+<h2 id="numpy-required">Do I need NumPy?</h2>
+<p>Array APIs (<code>load</code>, <code>write</code>, <code>play_array</code>,
+<code>Recorder.record</code>) need NumPy; install it with
+<code>pip install 'sound_rs[numpy]'</code>. <code>play_audio</code>,
+<code>Player.play_file</code>, <code>probe</code>, the CLI and the MCP server are usable
+without writing any array code.</p>
 
 <div class="next"><a href="guarantees.html">← Guarantees</a><a href="changelog.html">Changelog →</a></div>
   </main>
-  <aside class="toc"><h2>On this page</h2><a href="#no-sound">No sound</a><a href="#busy">The device is busy</a><a href="#linux">Linux: ALSA and PipeWire</a><a href="#slow-start">Why the first play is slow</a><a href="#blocking">The call blocks forever</a><a href="#jupyter">Jupyter and notebooks</a><a href="#asyncio">asyncio</a><a href="#mp3-offset">MP3 samples do not line up with another library</a><a href="#numpy">"Input must be a 1D or 2D numpy array of float32"</a><a href="#m1">Intel Macs and ARM Linux</a></aside>
+  <aside class="toc"><h2>On this page</h2><a href="#no-sound">No sound</a><a href="#busy">The device is busy</a><a href="#linux">Linux: ALSA and PipeWire</a><a href="#slow-start">Why the first play is slow</a><a href="#blocking">The call blocks forever</a><a href="#jupyter">Jupyter and notebooks</a><a href="#asyncio">asyncio</a><a href="#mp3-offset">MP3 samples do not line up with another library</a><a href="#numpy">"Input must be a 1D or 2D numpy array of float32"</a><a href="#m1">Intel Macs, ARM Linux and other platforms</a><a href="#play-mp3">How do I play an MP3 in Python without ffmpeg?</a><a href="#pydub">Is sound_rs a pydub replacement?</a><a href="#convert">How do I convert an audio file to WAV?</a><a href="#numpy-required">Do I need NumPy?</a></aside>
 </div>
 <footer>
   <span>sound_rs v0.8.0 — MIT</span>

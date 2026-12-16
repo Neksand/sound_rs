@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest a new capability or an API improvement.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: Describe the use case, not only the API you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed API or behavior
+      description: Optional — show how you would like to call it.
+      render: python
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What do you use today?
+      description: Another library or workaround, and why it falls short.
+  - type: markdown
+    attributes:
+      value: |
+        `sound_rs` intentionally focuses on playback, streaming, decoding, recording
+        and WAV output. Editing/effects and MP3/FLAC encoding are out of scope for now.

@@ -5,12 +5,26 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Streaming and memory — sound_rs docs</title>
 <meta name="description" content="How bounded playback buffers differ from whole-file decoding, what historical memory measurements show, and when to use load().">
+<meta name="author" content="Nurassyl Mussainov">
+<meta name="theme-color" content="#08090b">
 <link rel="canonical" href="https://neksand.github.io/sound_rs/streaming.html">
 <link rel="alternate" type="text/markdown" href="streaming.html.md">
 <link rel="describedby" href="llms.txt">
+<meta property="og:site_name" content="sound_rs docs">
+<meta property="og:url" content="https://neksand.github.io/sound_rs/streaming.html">
 <meta property="og:title" content="Streaming and memory — sound_rs docs">
 <meta property="og:description" content="How bounded playback buffers differ from whole-file decoding, what historical memory measurements show, and when to use load().">
 <meta property="og:type" content="article">
+<meta property="og:image" content="https://neksand.github.io/sound_rs/assets/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="sound_rs — audio for Python, without ffmpeg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Streaming and memory — sound_rs docs">
+<meta name="twitter:description" content="How bounded playback buffers differ from whole-file decoding, what historical memory measurements show, and when to use load().">
+<meta name="twitter:image" content="https://neksand.github.io/sound_rs/assets/card.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "sound_rs", "applicationCategory": "DeveloperApplication", "operatingSystem": "Linux, macOS, Windows", "programmingLanguage": "Python", "license": "https://opensource.org/licenses/MIT", "url": "https://neksand.github.io/sound_rs/", "downloadUrl": "https://pypi.org/project/sound-rs/", "sameAs": ["https://github.com/Neksand/sound_rs", "https://pypi.org/project/sound-rs/"], "description": "Fast Rust audio for Python: play, stream, decode, record and write MP3, FLAC, WAV, M4A and Opus without ffmpeg.", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}</script>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="assets/style.css">
 <script src="assets/app.js" defer></script>
 </head>
@@ -26,7 +40,7 @@
   </nav>
 </header>
 <div class="shell">
-  <nav class="side" aria-label="Documentation"><details open><summary>Contents</summary><div class="side-body"><h2>Start</h2><a href="index.html">Overview</a><a href="install.html">Installation</a><a href="quickstart.html">Quickstart</a><a href="cli.html">Command line</a><h2>Guides</h2><a href="player.html">The player</a><a href="streaming.html" aria-current="page">Streaming and memory</a><a href="formats.html">Formats and gapless</a><a href="numpy.html">NumPy and arrays</a><a href="datasets.html">Datasets and ML</a><a href="recording.html">Recording</a><a href="writing.html">Writing WAV files</a><a href="migration.html">Coming from another library</a><h2>Reference</h2><a href="api.html">API reference</a><a href="benchmarks.html">Benchmarks</a><a href="guarantees.html">Guarantees</a><a href="faq.html">Troubleshooting</a><a href="changelog.html">Changelog</a></div></details></nav>
+  <nav class="side" aria-label="Documentation"><details open><summary>Contents</summary><div class="side-body"><h2>Start</h2><a href="index.html">Overview</a><a href="install.html">Installation</a><a href="quickstart.html">Quickstart</a><a href="cli.html">Command line</a><h2>Guides</h2><a href="player.html">The player</a><a href="streaming.html" aria-current="page">Streaming and memory</a><a href="formats.html">Formats and gapless</a><a href="numpy.html">NumPy and arrays</a><a href="datasets.html">Datasets and ML</a><a href="recording.html">Recording</a><a href="writing.html">Writing WAV files</a><a href="migration.html">Migrating from other libraries</a><h2>Reference</h2><a href="api.html">API reference</a><a href="benchmarks.html">Benchmarks</a><a href="guarantees.html">Guarantees</a><a href="faq.html">Troubleshooting</a><a href="changelog.html">Changelog</a></div></details></nav>
   <main id="main">
 
 <p class="kicker">05 · Guides</p>

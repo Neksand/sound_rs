@@ -638,7 +638,11 @@ def llms_txt(version):
         "> Opus/WebM without ffmpeg, with bounded playback streaming and a typed API. Python 3.10+, wheels for Linux",
         "> x86_64/aarch64 (glibc), Linux x86_64 (musl), Windows amd64, macOS arm64/Intel.",
         "",
-        f"Version {version}. Install with `pip install sound_rs`. Playback waits release",
+        f"Version {version}. Install with `pip install sound_rs`. Every decoder is compiled into",
+        "the wheel; there is no ffmpeg, PortAudio or libsndfile dependency. Covers one-shot and",
+        "persistent streaming playback with seek, NumPy decode/resample, microphone recording,",
+        "WAV writing, metadata probing, the `soundrs` CLI and an MCP server.",
+        "Playback waits release",
         "the GIL; decoding returns float32 `(frames, channels)` arrays; library failures raise",
         "`sound_rs.SoundRsError` with a `.code` of `io`, `format`, `device`, `stalled`,",
         "`unsupported` or `usage`.",
@@ -655,6 +659,7 @@ def llms_txt(version):
         "Reading order for a coding task: Overview, Quickstart, then the guide for the job",
         "(player, datasets, recording, writing, numpy, migration), then the API reference.",
         "Skipping the guides and guessing the API is the most common way to get it wrong.",
+        "The library does not do editing, mixing or MP3/FLAC encoding; WAV output only.",
     ]
     for section, items in NAV:
         lines += ["", f"## {section}", ""]
@@ -692,7 +697,7 @@ NAV = [
         ("datasets.html", "Datasets and ML"),
         ("recording.html", "Recording"),
         ("writing.html", "Writing WAV files"),
-        ("migration.html", "Coming from another library"),
+        ("migration.html", "Migrating from other libraries"),
     ]),
     ("Reference", [
         ("api.html", "API reference"),
@@ -774,6 +779,7 @@ def render():
             next_html += f'<a href="{next_slug}">{next_title} →</a>'
         next_html += "</div>"
 
+        og_type = "website" if slug == "index.html" else "article"
         document = f"""<!doctype html>
 <html lang="en">
 <head>
@@ -781,12 +787,39 @@ def render():
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{item["title"]} — sound_rs docs</title>
 <meta name="description" content="{html.escape(item["description"])}">
+<meta name="author" content="Nurassyl Mussainov">
+<meta name="theme-color" content="#08090b">
 <link rel="canonical" href="{SITE}{slug}">
 <link rel="alternate" type="text/markdown" href="{slug}.md">
 <link rel="describedby" href="llms.txt">
+<meta property="og:site_name" content="sound_rs docs">
+<meta property="og:url" content="{SITE}{slug}">
 <meta property="og:title" content="{item["title"]} — sound_rs docs">
 <meta property="og:description" content="{html.escape(item["description"])}">
-<meta property="og:type" content="article">
+<meta property="og:type" content="{og_type}">
+<meta property="og:image" content="{SITE}assets/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="sound_rs — audio for Python, without ffmpeg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{item["title"]} — sound_rs docs">
+<meta name="twitter:description" content="{html.escape(item["description"])}">
+<meta name="twitter:image" content="{SITE}assets/card.png">
+<script type="application/ld+json">{json.dumps({
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "sound_rs",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "Linux, macOS, Windows",
+    "programmingLanguage": "Python",
+    "license": "https://opensource.org/licenses/MIT",
+    "url": SITE,
+    "downloadUrl": PYPI,
+    "sameAs": [REPO, PYPI],
+    "description": "Fast Rust audio for Python: play, stream, decode, record and write MP3, FLAC, WAV, M4A and Opus without ffmpeg.",
+    "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
+})}</script>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="assets/style.css">
 <script src="assets/app.js" defer></script>
 </head>

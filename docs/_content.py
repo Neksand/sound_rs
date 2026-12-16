@@ -6,23 +6,24 @@ from _build import code, note, page, warn
 page(
     "index.html",
     "Overview",
-    "sound_rs plays, records and decodes audio in Python, with built-in decoders, bounded playback streaming, NumPy arrays and WAV output.",
+    "sound_rs plays, streams, records and decodes audio in Python — MP3, FLAC, WAV, OGG, M4A/AAC, ALAC and Opus — with built-in decoders and no ffmpeg.",
     """
 <p class="kicker">Python · Rust · macOS / Windows / Linux</p>
 <h1>Audio for Python, without ffmpeg.</h1>
-<p class="lead">sound_rs plays and decodes the formats people actually have — MP3, FLAC, WAV,
-OGG, M4A/AAC/ALAC, Opus in Ogg/WebM, AIFF and CAF — from a single wheel. The decoders are compiled in; no ffmpeg
-binary is required.
-Linux wheels bundle the ALSA runtime, and array APIs need NumPy.</p>
+<p class="lead">sound_rs plays, streams, decodes, records and writes the audio formats people
+actually have — MP3, FLAC, WAV, OGG/Vorbis, M4A/AAC/ALAC, Opus in Ogg/WebM, AIFF and CAF —
+from a single wheel. The decoders are compiled in: no ffmpeg binary, no PortAudio install,
+no libsndfile. Linux wheels bundle the ALSA runtime, and array APIs need NumPy.</p>
 
 <div class="figures">
-  <div><span>First sound</span><b>11 ms</b><i>on a 10-minute file</i></div>
-  <div><span>Memory</span><b>43 MB</b><i>while streaming that file</i></div>
-  <div><span>Import</span><b>1.1 ms</b><i>versus 32 ms for soundfile</i></div>
+  <div><span>First sound</span><b>10 ms</b><i>on a 10-minute FLAC</i></div>
+  <div><span>Memory</span><b>39 MB</b><i>while streaming that file</i></div>
+  <div><span>Import</span><b>1.0 ms</b><i>versus 28 ms for soundfile</i></div>
   <div><span>Platforms</span><b>3</b><i>Linux, Windows, macOS</i></div>
 </div>
-<p>Timing and memory figures above are historical 0.3.0 measurements on one Mac, not device
-guarantees. See the <a href="benchmarks.html">benchmark methodology and limits</a>.</p>
+<p>Figures above are local 2026-11-12 measurements on one Apple M5 Pro, not device
+guarantees. The <a href="benchmarks.html">benchmark page</a> has the method, the full
+tables and the rows where sound_rs loses.</p>
 
 """ + code("""
 pip install sound_rs
@@ -35,24 +36,42 @@ with sound_rs.Player() as player:
     print(player.position, player.duration)
     player.wait()
 """) + """
+<h2 id="why">Why not just soundfile + sounddevice or pydub?</h2>
+<table>
+  <tr><th></th><th>sound_rs</th><th>soundfile + sounddevice</th><th>pydub</th></tr>
+  <tr><td>External runtime</td><td>none — decoders in the wheel</td><td>libsndfile + PortAudio</td><td>ffmpeg on PATH</td></tr>
+  <tr><td>Formats</td><td>WAV, MP3, FLAC, OGG, M4A/AAC/ALAC, Opus, AIFF, CAF</td><td>WAV, FLAC, MP3, OGG; no AAC</td><td>whatever ffmpeg reads</td></tr>
+  <tr><td>Streaming playback, seek, pause</td><td>built in</td><td>custom OutputStream + queue</td><td>no seek; extra playback backend</td></tr>
+  <tr><td>Recording</td><td>yes</td><td>yes</td><td>no</td></tr>
+  <tr><td>Python 3.13 / 3.14</td><td>wheels</td><td>wheels</td><td>0.25.1 (2021) needs audioop-lts</td></tr>
+  <tr><td>Editing / mixing</td><td>no</td><td>no</td><td>yes, via ffmpeg</td></tr>
+</table>
+<p>If you need cutting, mixing and MP3 export, pydub with ffmpeg is still the right tool.
+For playback, datasets, recording and WAV output, sound_rs replaces a stack of libraries
+with one wheel. <a href="migration.html">Migration recipes</a> show the exact code swaps.</p>
+
 <h2 id="what-it-does">What it does</h2>
 <ul>
   <li><strong>Playback</strong> of files and NumPy arrays, blocking or through a persistent
-      player with pause, seek, volume and position.</li>
+      player with pause, seek, volume, queue and position.</li>
   <li><strong>Streaming decode</strong>: file playback fills a bounded ring incrementally
       instead of retaining the whole decoded track.</li>
-  <li><strong>Decoding to arrays</strong> for analysis, one file at a time or in parallel.</li>
-  <li><strong>Recording</strong> from an input device to float32 arrays.</li>
+  <li><strong>Decoding to arrays</strong> for analysis, one file at a time or in parallel,
+      with optional resampling and mono conversion.</li>
+  <li><strong>Recording</strong> from an input device to float32 arrays or straight to WAV.</li>
   <li><strong>Writing</strong> WAV in PCM16, PCM24 or float32; save a recorded take in one call.</li>
   <li><strong>Metadata</strong> from the container header when complete, with decoding as a fallback.</li>
+  <li><strong>CLI and agents</strong>: <code>soundrs info --json</code>, <code>soundrs convert</code>
+      and an MCP stdio server.</li>
   <li><strong>Typed</strong>: ships <code>sound_rs.pyi</code> and <code>py.typed</code>, so
       editors autocomplete every call.</li>
 </ul>
 
 <h2 id="what-it-does-not">What it does not do</h2>
-<p>No effects, mixing graph or plugin system. If you need a DAW-style
-graph, this is the wrong tool; if you need to play or load audio reliably, it is the right
-one. The <a href="benchmarks.html">benchmark page</a> also says where it is slower than the
+<p>No effects, editing, mixing graph or plugin system. If you need a DAW-style
+graph or cut-and-export workflows, this is the wrong tool; if you need to play, stream,
+load or record audio reliably, it is the right one. The
+<a href="benchmarks.html">benchmark page</a> also says where it is slower than the
 alternatives.</p>
 
 <h2 id="next">Where to go next</h2>
@@ -62,6 +81,7 @@ alternatives.</p>
   <li><a href="cli.html">Command line</a> — <code>soundrs --help</code> without writing Python.</li>
   <li><a href="player.html">The player</a> — controls, seeking, lifecycle.</li>
   <li><a href="recording.html">Recording</a> and <a href="writing.html">writing WAV files</a>.</li>
+  <li><a href="migration.html">Migrating from sounddevice, soundfile, pydub or playsound</a>.</li>
   <li><a href="api.html">API reference</a> — every function and method.</li>
 </ul>
 """,
@@ -624,12 +644,13 @@ print(len(clips), clips[0][0].shape)
 
 page(
     "migration.html",
-    "Coming from another library",
-    "Equivalent sound_rs code for sounddevice, soundfile, pydub and playsound, plus what changes when there is no ffmpeg and no array requirement.",
+    "Migrating from sounddevice, soundfile, pydub or playsound",
+    "sound_rs alternatives: equivalent code for sounddevice, soundfile, pydub and playsound, plus what changes when there is no ffmpeg and no array requirement.",
     """
 <p class="kicker">08 · Guides</p>
 <h1>Coming from another library</h1>
-<p class="lead">Most Python audio code is three lines. Here is what those three lines become.</p>
+<p class="lead">Most Python audio code is three lines. Here is what those three lines become
+when you move from sounddevice, soundfile, pydub or playsound to sound_rs.</p>
 
 <h2 id="sounddevice">From sounddevice</h2>
 """ + code("""
@@ -680,8 +701,12 @@ import sound_rs
 
 sound_rs.play_audio("track.mp3")
 """) + """
-<p>No subprocess, no temporary WAV, no ffmpeg install step for your users. The trade: pydub
-also does cutting, concatenation and format conversion, which sound_rs does not.</p>
+<p>No subprocess, no temporary WAV, no ffmpeg install step for your users. Note that pydub's
+last release is 0.25.1 (March 2021), and it imports the removed <code>audioop</code> module
+on Python 3.13 unless you also install <code>audioop-lts</code>. The trade: pydub also does
+cutting, concatenation and compressed-format export, which sound_rs does not. Converting to
+WAV is <code>sound_rs.load()</code> followed by <code>sound_rs.write()</code>, or
+<code>soundrs convert in out.wav</code>.</p>
 
 <h2 id="playsound">From playsound / simpleaudio</h2>
 """ + code("""
@@ -700,13 +725,17 @@ wait releases the GIL; device setup and teardown still depend on the backend.</p
 
 <h2 id="tradeoffs">What you gain, what you give up</h2>
 <table>
-  <tr><th></th><th>sound_rs</th><th>soundfile + sounddevice</th><th>pydub</th></tr>
-  <tr><td>Formats</td><td>WAV, FLAC, MP3, OGG, M4A, Opus, ALAC, AIFF, CAF</td><td>WAV, FLAC, MP3; no AAC</td><td>anything ffmpeg reads</td></tr>
-  <tr><td>External tools</td><td>none</td><td>none</td><td>ffmpeg binary</td></tr>
-  <tr><td>Playback without loading</td><td>yes</td><td>no</td><td>no</td></tr>
-  <tr><td>Editing (cut, mix, convert)</td><td>no</td><td>no</td><td>yes</td></tr>
-  <tr><td>Platforms</td><td>3, wheels</td><td>many</td><td>any with ffmpeg</td></tr>
+  <tr><th></th><th>sound_rs</th><th>soundfile + sounddevice</th><th>pydub</th><th>playsound / playsound3</th></tr>
+  <tr><td>Formats</td><td>WAV, FLAC, MP3, OGG, M4A/AAC/ALAC, Opus, AIFF, CAF</td><td>WAV, FLAC, MP3, OGG; no AAC</td><td>anything ffmpeg reads</td><td>varies by OS backend</td></tr>
+  <tr><td>External tools</td><td>none</td><td>libsndfile + PortAudio</td><td>ffmpeg binary</td><td>OS backend</td></tr>
+  <tr><td>Playback without loading</td><td>yes</td><td>no</td><td>no</td><td>yes (one-shot only)</td></tr>
+  <tr><td>Seek, pause, position</td><td>yes</td><td>custom stream code</td><td>no</td><td>no</td></tr>
+  <tr><td>Recording</td><td>yes</td><td>yes</td><td>no</td><td>no</td></tr>
+  <tr><td>Editing (cut, mix, export)</td><td>no</td><td>no</td><td>yes</td><td>no</td></tr>
+  <tr><td>Platforms</td><td>3, wheels</td><td>many, wheels</td><td>any with ffmpeg</td><td>varies</td></tr>
 </table>
+<p>Still using one of them? The <a href="faq.html#play-mp3">FAQ</a> covers the
+"play MP3 without ffmpeg" and "pydub replacement" questions in one place.</p>
 """,
 )
 
@@ -1017,11 +1046,9 @@ page(
     """
 <p class="kicker">10 · Reference</p>
 <h1>Benchmarks</h1>
-<p class="lead">Historical 0.3.0 measurements with the method next to them, including rows
-where the library is slower. These device measurements were not rerun during the current
-headless engineering validation and are not performance guarantees.</p>
-<p>Current local comparison (2026-11-12): soundfile, sounddevice, miniaudio, librosa and
-pydub on an Apple M5 Pro — <a href="https://github.com/Neksand/sound_rs/blob/master/bench/REPORT-2026-11-12.md">full report</a>.</p>
+<p class="lead">Measured against soundfile, sounddevice, miniaudio, librosa and pydub —
+including the rows where sound_rs is slower. Numbers are one machine on one date, not
+performance guarantees.</p>
 
 <h2 id="method">Method</h2>
 <ul>
@@ -1030,11 +1057,37 @@ pydub on an Apple M5 Pro — <a href="https://github.com/Neksand/sound_rs/blob/m
   <li>Median and p95 over repeated runs; the corpus is generated by the harness so it is
       reproducible.</li>
   <li>Correctness is checked in the same run: decoded PCM is compared with libsndfile.</li>
-  <li>Hardware: Apple M5 Pro, macOS 26.6.2, Python 3.14.7, release build with
+  <li>Hardware: Apple M5 Pro, 24 GB, macOS 26.6.2, Python 3.14.7, release build with
       <code>lto = "fat"</code> and <code>opt-level = 3</code>.</li>
+  <li>Current run (2026-11-12, reps=10): <a href="https://github.com/Neksand/sound_rs/blob/master/bench/REPORT-2026-11-12.md">full report</a>.
+      Competitors: soundfile 0.14 (libsndfile 1.2.2), sounddevice 0.5.6 (PortAudio),
+      miniaudio 1.73, librosa 0.11, pydub 0.25.1 with ffmpeg.</li>
 </ul>
 
-<h2 id="scoreboard">Scoreboard</h2>
+<h2 id="scoreboard">Scoreboard (2026-11-12)</h2>
+<table>
+  <tr><th>Scenario</th><th class="num">sound_rs</th><th class="num">Closest competitor</th><th>Note</th></tr>
+  <tr><td>Import, cold process</td><td class="num"><strong>1.0 ms</strong></td><td class="num">28.3 ms (soundfile)</td><td>sounddevice 57.2 ms, miniaudio 36.8 ms</td></tr>
+  <tr><td>Metadata, 10 min MP3</td><td class="num"><strong>1.1 ms</strong></td><td class="num">~32 ms (soundfile)</td><td>header/probe path</td></tr>
+  <tr><td>Decode 10 min WAV</td><td class="num">120 ms</td><td class="num"><strong>113 ms (miniaudio)</strong></td><td>soundfile 148 ms, pydub 116 ms</td></tr>
+  <tr><td>Decode 10 min FLAC</td><td class="num"><strong>260 ms</strong></td><td class="num">278 ms (pydub)</td><td>soundfile 458 ms, librosa 608 ms</td></tr>
+  <tr><td>Decode 10 min AAC/M4A</td><td class="num"><strong>353 ms</strong></td><td class="num">577 ms (pydub)</td><td>soundfile/miniaudio/librosa cannot read M4A</td></tr>
+  <tr><td>Decode 10 min MP3</td><td class="num">311 ms</td><td class="num"><strong>266 ms (soundfile)</strong></td><td>miniaudio 296 ms, pydub 598 ms</td></tr>
+  <tr><td>First sound, 10 min FLAC</td><td class="num"><strong>10.2 ms</strong></td><td class="num">475 ms (soundfile + sounddevice)</td><td>streaming, 39 MB RSS</td></tr>
+  <tr><td>Playback overhead, 3 s tone</td><td class="num"><strong>+26 ms</strong></td><td class="num">+216 ms (sounddevice)</td><td>Player keeps the device open</td></tr>
+  <tr><td>Batch decode, 2 FLAC files</td><td class="num"><strong>260 ms</strong></td><td class="num">462 ms (soundfile)</td><td><code>load_many</code> parallel</td></tr>
+  <tr><td>Batch scaling, 8 short FLAC</td><td class="num"><strong>36 → 2 ms</strong></td><td class="num">—</td><td>1 → 8 threads</td></tr>
+  <tr><td>Peak RSS, streaming</td><td class="num"><strong>39 MB</strong></td><td class="num">252 MB (soundfile + sounddevice)</td><td>process-wide</td></tr>
+  <tr><td>Soak, 200 plays</td><td class="num"><strong>+2.0 MB</strong></td><td class="num">—</td><td>RSS 47 → 49 MB</td></tr>
+</table>
+<p>MP3 decode is ~17% slower than libsndfile on this file (311 vs 266 ms) because minimp3
+was removed for a single, gapless-correct Symphonia decoder; both are far faster than
+realtime. WAV decode is a memcpy race with libsndfile/miniaudio, and AAC is slower than
+FLAC/MP3 — though libsndfile cannot decode AAC at all.</p>
+
+<h2 id="historical">Historical 0.3.0 scoreboard</h2>
+<p>Kept for comparison with the original <a href="https://github.com/Neksand/sound_rs/blob/master/docs/reports/0.3.0-report.md">0.3.0 report</a>.
+These are not current numbers.</p>
 <table>
   <tr><th>Axis</th><th class="num">sound_rs</th><th class="num">Competitor</th><th class="num">Ratio</th></tr>
   <tr><td>Import, cold process</td><td class="num"><strong>1.1 ms</strong></td><td class="num">31.8 ms (soundfile)</td><td class="num">29×</td></tr>
@@ -1049,7 +1102,7 @@ pydub on an Apple M5 Pro — <a href="https://github.com/Neksand/sound_rs/blob/m
   <tr><td>Batch decode, 2 FLAC files</td><td class="num"><strong>177 ms</strong></td><td class="num">299 ms</td><td class="num">1.7×</td></tr>
 </table>
 
-<h2 id="decode">Decode detail</h2>
+<h2 id="decode">Historical decode detail</h2>
 <p>60 seconds of stereo 44.1 kHz, median and p95 over seven runs.</p>
 <table>
   <tr><th>Format</th><th class="num">sound_rs</th><th class="num">libsndfile</th><th>PCM check</th></tr>
@@ -1095,12 +1148,13 @@ run takes about three minutes on the machine above.</p>
 
 page(
     "faq.html",
-    "Troubleshooting",
-    "Common sound_rs problems: no sound, busy device, ALSA and PipeWire on Linux, Jupyter, asyncio, and why the first play is slower.",
+    "Troubleshooting and FAQ",
+    "Common sound_rs problems and questions: play an MP3 in Python without ffmpeg, pydub migration, no sound, busy device, ALSA and PipeWire on Linux, Jupyter and asyncio.",
     """
 <p class="kicker">11 · Reference</p>
-<h1>Troubleshooting</h1>
-<p class="lead">What to check when there is no sound, no device, or a call that blocks longer
+<h1>Troubleshooting and FAQ</h1>
+<p class="lead">Common questions — including playing MP3 without ffmpeg and moving from
+pydub — plus what to check when there is no sound, no device, or a call that blocks longer
 than expected.</p>
 
 <h2 id="no-sound">No sound</h2>
@@ -1175,10 +1229,46 @@ samples = (0.2 * np.sin(2 * np.pi * 440 * np.arange(48000) / 48000))
 samples = samples.astype(np.float32)          # required
 sound_rs.play_array(samples, 48000)
 """) + """
-<h2 id="m1">Intel Macs and ARM Linux</h2>
-<p>Only macOS arm64, Windows amd64 and Linux x86_64 have wheels. Elsewhere pip builds from
-source, which needs Rust. <code>pip install sound_rs --no-binary sound_rs</code> forces that
-path if a stale wheel is being picked up.</p>
+<h2 id="m1">Intel Macs, ARM Linux and other platforms</h2>
+<p>Wheels cover Linux x86_64 and aarch64 (glibc), Linux x86_64 (musl), Windows amd64,
+macOS arm64 and macOS Intel. Other platforms build from source, which needs Rust and the
+ALSA development headers on Linux. <code>pip install sound_rs --no-binary sound_rs</code>
+forces that path if a stale wheel is being picked up.</p>
+
+<h2 id="play-mp3">How do I play an MP3 in Python without ffmpeg?</h2>
+""" + code("""
+pip install sound_rs
+""", "bash") + code("""
+import sound_rs
+
+sound_rs.play_audio("track.mp3")
+""") + """
+<p>MP3, FLAC, WAV, OGG/Vorbis, M4A/AAC/ALAC, Opus, AIFF and CAF decoders are compiled into
+the wheel. Nothing is spawned as a subprocess and no ffmpeg binary is needed. Use
+<code>sound_rs.Player</code> for pause, seek and volume, or <code>sound_rs.load</code> to
+get a float32 NumPy array.</p>
+
+<h2 id="pydub">Is sound_rs a pydub replacement?</h2>
+<p>For playback and decoding, yes — and it does not need ffmpeg. The trade is that sound_rs
+does not cut, mix or export MP3/FLAC; it writes WAV (PCM16, PCM24, float32). For major
+editing workflows pydub with ffmpeg remains the right tool. For the common cases see the
+<a href="migration.html#pydub">pydub migration recipe</a>.</p>
+
+<h2 id="convert">How do I convert an audio file to WAV?</h2>
+""" + code("""
+soundrs convert track.m4a track.wav --subtype pcm24
+""", "bash") + code("""
+import sound_rs
+
+audio, rate = sound_rs.load("track.m4a")
+sound_rs.write("track.wav", audio, rate, subtype="pcm24")
+""") + """
+<h2 id="numpy-required">Do I need NumPy?</h2>
+<p>Array APIs (<code>load</code>, <code>write</code>, <code>play_array</code>,
+<code>Recorder.record</code>) need NumPy; install it with
+<code>pip install 'sound_rs[numpy]'</code>. <code>play_audio</code>,
+<code>Player.play_file</code>, <code>probe</code>, the CLI and the MCP server are usable
+without writing any array code.</p>
 """,
 )
 
