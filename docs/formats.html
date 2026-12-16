@@ -31,8 +31,8 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
-  <a class="brand" href="index.html">sound_rs</a>
-  <span class="ver">v0.8.0</span>
+  <a class="brand" href="index.html">sound<span>_rs</span></a>
+  <span class="ver">v0.8.1</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -82,11 +82,11 @@ sound_rs trims them:</p>
 ffmpeg to 8·10⁻⁸. AAC can retain less than one codec frame of tail padding; these measurements
 do not guarantee exact alignment for every file.</p>
 
-<pre data-lang=""><code>import sound_rs, soundfile
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs, soundfile
 
-ours, _ = sound_rs.load(&quot;track.flac&quot;)
-theirs, _ = soundfile.read(&quot;track.flac&quot;, dtype=&quot;float32&quot;)
-print(ours.shape == theirs.shape, abs(ours - theirs).max())   # (True, 0.0)</code></pre><div class="note"><b>One MP3 decoder</b>Full-file, bytes, windowed and streamed MP3 all use Symphonia. On the tested fixture the decoded PCM aligns with ffmpeg at lag 0; the old 47-sample offset from the minimp3 path is gone.</div>
+ours, _ = sound_rs.load(<span class="tok-str">&quot;track.flac&quot;</span>)
+theirs, _ = soundfile.read(<span class="tok-str">&quot;track.flac&quot;</span>, dtype=<span class="tok-str">&quot;float32&quot;</span>)
+print(ours.shape == theirs.shape, abs(ours - theirs).max())   <span class="tok-com"># (True, 0.0)</span></code></pre><div class="note"><b>One MP3 decoder</b>Full-file, bytes, windowed and streamed MP3 all use Symphonia. On the tested fixture the decoded PCM aligns with ffmpeg at lag 0; the old 47-sample offset from the minimp3 path is gone.</div>
 <h2 id="depth">Bit depth</h2>
 <p>Everything is converted to float32 on decode. 24-bit files keep their resolution; there is
 no silent truncation to 16-bit anywhere in the path. On output the device decides the sample
@@ -96,20 +96,20 @@ format — f32, f64, i16, i32, u8 or u16 — and conversion happens in the callb
 <p>Library failures raise <code>sound_rs.SoundRsError</code>, a <code>RuntimeError</code>
 subclass. Python argument conversion can instead raise <code>TypeError</code> or
 <code>OverflowError</code>.</p>
-<pre data-lang=""><code>import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
 
-try:
-    sound_rs.play_audio(&quot;broken.mp3&quot;)
-except sound_rs.SoundRsError as error:
-    print(error)   # Unsupported or corrupt audio file &#x27;broken.mp3&#x27;: ...</code></pre>
+<span class="tok-key">try</span>:
+    sound_rs.play_audio(<span class="tok-str">&quot;broken.mp3&quot;</span>)
+<span class="tok-key">except</span> sound_rs.SoundRsError <span class="tok-key">as</span> error:
+    print(error)   <span class="tok-com"># Unsupported or corrupt audio file &#x27;broken.mp3&#x27;: ...</span></code></pre>
 <p>Decoder errors normally fail the call. Unexpected end-of-file can return a decodable
 prefix, so a successful decode is not strict proof that the source file was complete.</p>
 
 <h2 id="probe">Checking without decoding</h2>
-<pre data-lang=""><code>import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
 
-sound_rs.is_supported_format(&quot;maybe.mp3&quot;)   # True / False, header only
-sound_rs.get_audio_info(&quot;maybe.mp3&quot;)        # (rate, channels, seconds)</code></pre>
+sound_rs.is_supported_format(<span class="tok-str">&quot;maybe.mp3&quot;</span>)   <span class="tok-com"># True / False, header only</span>
+sound_rs.get_audio_info(<span class="tok-str">&quot;maybe.mp3&quot;</span>)        <span class="tok-com"># (rate, channels, seconds)</span></code></pre>
 <p><code>is_supported_format</code> probes without decoding. <code>get_audio_info</code>
 uses complete header metadata when available, decodes a packet to discover missing format
 details, or decodes the file to determine an unknown duration. Its cost can grow with file length.</p>
@@ -119,7 +119,7 @@ details, or decodes the file to determine an unknown duration. Its cost can grow
   <aside class="toc"><h2>On this page</h2><a href="#supported">Supported formats</a><a href="#gapless">Gapless</a><a href="#depth">Bit depth</a><a href="#errors">When a file will not open</a><a href="#probe">Checking without decoding</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.8.0 — MIT</span>
+  <span>sound_rs v0.8.1 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

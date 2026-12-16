@@ -31,8 +31,8 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
-  <a class="brand" href="index.html">sound_rs</a>
-  <span class="ver">v0.8.0</span>
+  <a class="brand" href="index.html">sound<span>_rs</span></a>
+  <span class="ver">v0.8.1</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -48,50 +48,50 @@
 <p class="lead">The mirror of playback: one input stream, float32 samples, and the same error
 contract.</p>
 
-<pre data-lang=""><code>import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
 
-print(sound_rs.list_input_devices())     # [(0, &#x27;MacBook Pro Microphone&#x27;, True)]
+print(sound_rs.list_input_devices())     <span class="tok-com"># [(0, &#x27;MacBook Pro Microphone&#x27;, True)]</span>
 
-with sound_rs.Recorder() as recorder:
-    audio, rate = recorder.record(5.0)   # five seconds
-print(audio.shape, rate)                 # (240000, 1) 48000</code></pre>
+<span class="tok-key">with</span> sound_rs.Recorder() <span class="tok-key">as</span> recorder:
+    audio, rate = recorder.record(<span class="tok-num">5.0</span>)   <span class="tok-com"># five seconds</span>
+print(audio.shape, rate)                 <span class="tok-com"># (240000, 1) 48000</span></code></pre>
 <h2 id="devices">Devices</h2>
 <p><code>list_input_devices()</code> returns <code>(index, name, is_default)</code>. Pass the
 name to the constructor:</p>
-<pre data-lang=""><code>recorder = sound_rs.Recorder(device=&quot;MacBook Pro Microphone&quot;)
+<pre data-lang=""><code>recorder = sound_rs.Recorder(device=<span class="tok-str">&quot;MacBook Pro Microphone&quot;</span>)
 print(recorder.device, recorder.sample_rate, recorder.channels)</code></pre>
 <p>The rate and channel count are whatever the device reports; the library does not resample
 on input. Folding to mono does not change the rate:</p>
-<pre data-lang=""><code>import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
 
-mono = audio.mean(axis=1, keepdims=True)     # still at the captured sample rate</code></pre>
+mono = audio.mean(axis=<span class="tok-num">1</span>, keepdims=<span class="tok-key">True</span>)     <span class="tok-com"># still at the captured sample rate</span></code></pre>
 <h2 id="start-stop">start and stop</h2>
 <p><code>record(seconds)</code> is the convenient form. For an open-ended take, use
 <code>start()</code> and <code>stop()</code>:</p>
 <pre data-lang=""><code>recorder = sound_rs.Recorder()
 recorder.start()
-input(&quot;press enter to stop&quot;)
+input(<span class="tok-str">&quot;press enter to stop&quot;</span>)
 audio, rate = recorder.stop()</code></pre>
 <h2 id="wav">Writing a WAV</h2>
 <p>Use the same frames-first float32 layout as <code>load</code>:</p>
-<pre data-lang=""><code>import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
 
-with sound_rs.Recorder() as recorder:
-    audio, rate = recorder.record(3.0)
-sound_rs.write(&quot;take.wav&quot;, audio, rate, subtype=&quot;pcm16&quot;)</code></pre><div class="warn"><b>Microphone permission</b>macOS and Windows ask for microphone access the first time. A denied permission raises <code>SoundRsError</code> with <code>code == 'device'</code>; there is no silent fallback.</div>
+<span class="tok-key">with</span> sound_rs.Recorder() <span class="tok-key">as</span> recorder:
+    audio, rate = recorder.record(<span class="tok-num">3.0</span>)
+sound_rs.write(<span class="tok-str">&quot;take.wav&quot;</span>, audio, rate, subtype=<span class="tok-str">&quot;pcm16&quot;</span>)</code></pre><div class="warn"><b>Microphone permission</b>macOS and Windows ask for microphone access the first time. A denied permission raises <code>SoundRsError</code> with <code>code == 'device'</code>; there is no silent fallback.</div>
 <h2 id="save">Saving a take</h2>
-<pre data-lang=""><code>import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
 
-with sound_rs.Recorder() as recorder:
-    recorder.record_to(&quot;take.wav&quot;, 5.0, subtype=&quot;pcm24&quot;)</code></pre>
+<span class="tok-key">with</span> sound_rs.Recorder() <span class="tok-key">as</span> recorder:
+    recorder.record_to(<span class="tok-str">&quot;take.wav&quot;</span>, <span class="tok-num">5.0</span>, subtype=<span class="tok-str">&quot;pcm24&quot;</span>)</code></pre>
 <p><code>record_to</code> captures the take in memory, then writes it; it is not incremental
 disk recording. For preprocessing or another destination, record to an array
 and use <code>sound_rs.write</code>, which writes the same
 <code>(frames, channels)</code> layout that <code>load</code> returns.</p>
-<pre data-lang=""><code>import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
 
-audio, rate = sound_rs.Recorder().record(5.0)
-sound_rs.write(&quot;take.wav&quot;, audio, rate, subtype=&quot;float32&quot;)</code></pre>
+audio, rate = sound_rs.Recorder().record(<span class="tok-num">5.0</span>)
+sound_rs.write(<span class="tok-str">&quot;take.wav&quot;</span>, audio, rate, subtype=<span class="tok-str">&quot;float32&quot;</span>)</code></pre>
 <h2 id="limits">Limits</h2>
 <ul>
   <li>Create, use and destroy the recorder on its original thread.</li>
@@ -122,7 +122,7 @@ sound_rs.write(&quot;take.wav&quot;, audio, rate, subtype=&quot;float32&quot;)</
   <aside class="toc"><h2>On this page</h2><a href="#devices">Devices</a><a href="#start-stop">start and stop</a><a href="#wav">Writing a WAV</a><a href="#save">Saving a take</a><a href="#limits">Limits</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.8.0 — MIT</span>
+  <span>sound_rs v0.8.1 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

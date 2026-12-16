@@ -9,11 +9,12 @@ page(
     "sound_rs plays, streams, records and decodes audio in Python — MP3, FLAC, WAV, OGG, M4A/AAC, ALAC and Opus — with built-in decoders and no ffmpeg.",
     """
 <p class="kicker">Python · Rust · macOS / Windows / Linux</p>
-<h1>Audio for Python, without ffmpeg.</h1>
+<h1>Audio for Python, without <span class="hl">ffmpeg</span>.</h1>
 <p class="lead">sound_rs plays, streams, decodes, records and writes the audio formats people
 actually have — MP3, FLAC, WAV, OGG/Vorbis, M4A/AAC/ALAC, Opus in Ogg/WebM, AIFF and CAF —
 from a single wheel. The decoders are compiled in: no ffmpeg binary, no PortAudio install,
 no libsndfile. Linux wheels bundle the ALSA runtime, and array APIs need NumPy.</p>
+<p class="formats"><span>MP3</span><span>FLAC</span><span>WAV</span><span>OGG</span><span>M4A/AAC</span><span>Opus</span><span>AIFF</span><span>CAF</span></p>
 
 <div class="figures">
   <div><span>First sound</span><b>10 ms</b><i>on a 10-minute FLAC</i></div>
@@ -37,7 +38,7 @@ with sound_rs.Player() as player:
     player.wait()
 """) + """
 <h2 id="why">Why not just soundfile + sounddevice or pydub?</h2>
-<table>
+<table class="compare">
   <tr><th></th><th>sound_rs</th><th>soundfile + sounddevice</th><th>pydub</th></tr>
   <tr><td>External runtime</td><td>none — decoders in the wheel</td><td>libsndfile + PortAudio</td><td>ffmpeg on PATH</td></tr>
   <tr><td>Formats</td><td>WAV, MP3, FLAC, OGG, M4A/AAC/ALAC, Opus, AIFF, CAF</td><td>WAV, FLAC, MP3, OGG; no AAC</td><td>whatever ffmpeg reads</td></tr>
@@ -724,7 +725,7 @@ sound_rs.play_audio("track.mp3")
 wait releases the GIL; device setup and teardown still depend on the backend.</p>
 
 <h2 id="tradeoffs">What you gain, what you give up</h2>
-<table>
+<table class="compare">
   <tr><th></th><th>sound_rs</th><th>soundfile + sounddevice</th><th>pydub</th><th>playsound / playsound3</th></tr>
   <tr><td>Formats</td><td>WAV, FLAC, MP3, OGG, M4A/AAC/ALAC, Opus, AIFF, CAF</td><td>WAV, FLAC, MP3, OGG; no AAC</td><td>anything ffmpeg reads</td><td>varies by OS backend</td></tr>
   <tr><td>External tools</td><td>none</td><td>libsndfile + PortAudio</td><td>ffmpeg binary</td><td>OS backend</td></tr>
@@ -1065,7 +1066,7 @@ performance guarantees.</p>
 </ul>
 
 <h2 id="scoreboard">Scoreboard (2026-11-12)</h2>
-<table>
+<table class="compare">
   <tr><th>Scenario</th><th class="num">sound_rs</th><th class="num">Closest competitor</th><th>Note</th></tr>
   <tr><td>Import, cold process</td><td class="num"><strong>1.0 ms</strong></td><td class="num">28.3 ms (soundfile)</td><td>sounddevice 57.2 ms, miniaudio 36.8 ms</td></tr>
   <tr><td>Metadata, 10 min MP3</td><td class="num"><strong>1.1 ms</strong></td><td class="num">~32 ms (soundfile)</td><td>header/probe path</td></tr>
@@ -1088,7 +1089,7 @@ FLAC/MP3 — though libsndfile cannot decode AAC at all.</p>
 <h2 id="historical">Historical 0.3.0 scoreboard</h2>
 <p>Kept for comparison with the original <a href="https://github.com/Neksand/sound_rs/blob/master/docs/reports/0.3.0-report.md">0.3.0 report</a>.
 These are not current numbers.</p>
-<table>
+<table class="compare">
   <tr><th>Axis</th><th class="num">sound_rs</th><th class="num">Competitor</th><th class="num">Ratio</th></tr>
   <tr><td>Import, cold process</td><td class="num"><strong>1.1 ms</strong></td><td class="num">31.8 ms (soundfile)</td><td class="num">29×</td></tr>
   <tr><td>Metadata, 60 s file</td><td class="num"><strong>1.2 ms</strong></td><td class="num">31.7 ms</td><td class="num">26×</td></tr>
@@ -1104,7 +1105,7 @@ These are not current numbers.</p>
 
 <h2 id="decode">Historical decode detail</h2>
 <p>60 seconds of stereo 44.1 kHz, median and p95 over seven runs.</p>
-<table>
+<table class="compare">
   <tr><th>Format</th><th class="num">sound_rs</th><th class="num">libsndfile</th><th>PCM check</th></tr>
   <tr><td>WAV 16-bit</td><td class="num">131 / 160 ms</td><td class="num">155 ms</td><td>identical</td></tr>
   <tr><td>FLAC</td><td class="num">265 / 267 ms</td><td class="num">465 ms</td><td>identical</td></tr>
@@ -1279,6 +1280,18 @@ page(
     """
 <p class="kicker">12 · Reference</p>
 <h1>Changelog</h1>
+<h2 id="v081">0.8.1</h2>
+<p class="kicker">Documentation and metadata</p>
+<ul>
+  <li>Rewritten README / PyPI page: quickstart, comparison with soundfile+sounddevice,
+      pydub and playsound, current 2026-11-12 benchmark headline with the rows where
+      sound_rs loses, and migration links.</li>
+  <li>Docs site: colour accents and Python/bash syntax highlighting, current benchmark
+      tables, retitled migration page, FAQ entries for playing MP3 without ffmpeg, the
+      pydub trade-offs, WAV conversion and NumPy, plus social cards, JSON-LD and favicon.</li>
+  <li>Repository: contributing and security guides, issue/PR templates, and a runnable
+      no-device <code>examples/demo.py</code>. No runtime code changes.</li>
+</ul>
 <h2 id="v080">0.8.0</h2>
 <p class="kicker">Opus and WebM</p>
 <ul>

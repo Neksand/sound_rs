@@ -31,8 +31,8 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
-  <a class="brand" href="index.html">sound_rs</a>
-  <span class="ver">v0.8.0</span>
+  <a class="brand" href="index.html">sound<span>_rs</span></a>
+  <span class="ver">v0.8.1</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -64,7 +64,7 @@ performance guarantees.</p>
 </ul>
 
 <h2 id="scoreboard">Scoreboard (2026-11-12)</h2>
-<table>
+<table class="compare">
   <tr><th>Scenario</th><th class="num">sound_rs</th><th class="num">Closest competitor</th><th>Note</th></tr>
   <tr><td>Import, cold process</td><td class="num"><strong>1.0 ms</strong></td><td class="num">28.3 ms (soundfile)</td><td>sounddevice 57.2 ms, miniaudio 36.8 ms</td></tr>
   <tr><td>Metadata, 10 min MP3</td><td class="num"><strong>1.1 ms</strong></td><td class="num">~32 ms (soundfile)</td><td>header/probe path</td></tr>
@@ -87,7 +87,7 @@ FLAC/MP3 — though libsndfile cannot decode AAC at all.</p>
 <h2 id="historical">Historical 0.3.0 scoreboard</h2>
 <p>Kept for comparison with the original <a href="https://github.com/Neksand/sound_rs/blob/master/docs/reports/0.3.0-report.md">0.3.0 report</a>.
 These are not current numbers.</p>
-<table>
+<table class="compare">
   <tr><th>Axis</th><th class="num">sound_rs</th><th class="num">Competitor</th><th class="num">Ratio</th></tr>
   <tr><td>Import, cold process</td><td class="num"><strong>1.1 ms</strong></td><td class="num">31.8 ms (soundfile)</td><td class="num">29×</td></tr>
   <tr><td>Metadata, 60 s file</td><td class="num"><strong>1.2 ms</strong></td><td class="num">31.7 ms</td><td class="num">26×</td></tr>
@@ -103,7 +103,7 @@ These are not current numbers.</p>
 
 <h2 id="decode">Historical decode detail</h2>
 <p>60 seconds of stereo 44.1 kHz, median and p95 over seven runs.</p>
-<table>
+<table class="compare">
   <tr><th>Format</th><th class="num">sound_rs</th><th class="num">libsndfile</th><th>PCM check</th></tr>
   <tr><td>WAV 16-bit</td><td class="num">131 / 160 ms</td><td class="num">155 ms</td><td>identical</td></tr>
   <tr><td>FLAC</td><td class="num">265 / 267 ms</td><td class="num">465 ms</td><td>identical</td></tr>
@@ -122,9 +122,9 @@ player number uses a stream that is already open; the one-shot <code>play_array<
 the device setup and lands around +180 ms.</p>
 
 <h2 id="reproduce">Reproduce it</h2>
-<pre data-lang="bash"><code>python bench/run.py                 # sound_rs only
-python bench/run.py --compare       # + soundfile / sounddevice / miniaudio / librosa / pydub when installed
-python bench/run.py --reps 9</code></pre>
+<pre data-lang="bash"><code><span class="tok-key">python</span> bench/run.py                 <span class="tok-com"># sound_rs only</span>
+<span class="tok-key">python</span> bench/run.py --compare       <span class="tok-com"># + soundfile / sounddevice / miniaudio / librosa / pydub when installed</span>
+<span class="tok-key">python</span> bench/run.py --reps <span class="tok-num">9</span></code></pre>
 <p>The harness generates its corpus (3 s and 10 min, WAV plus MP3/FLAC/M4A when ffmpeg is
 available), runs each measurement in a subprocess, and prints median, p95 and peak RSS. A full
 run takes about three minutes on the machine above.</p>
@@ -146,7 +146,7 @@ run takes about three minutes on the machine above.</p>
   <aside class="toc"><h2>On this page</h2><a href="#method">Method</a><a href="#scoreboard">Scoreboard (2026-11-12)</a><a href="#historical">Historical 0.3.0 scoreboard</a><a href="#decode">Historical decode detail</a><a href="#memory">Playback and memory</a><a href="#reproduce">Reproduce it</a><a href="#caveats">Where it loses</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.8.0 — MIT</span>
+  <span>sound_rs v0.8.1 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

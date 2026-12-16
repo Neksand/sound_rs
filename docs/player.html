@@ -31,8 +31,8 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
-  <a class="brand" href="index.html">sound_rs</a>
-  <span class="ver">v0.8.0</span>
+  <a class="brand" href="index.html">sound<span>_rs</span></a>
+  <span class="ver">v0.8.1</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -48,15 +48,15 @@
 <p class="lead"><code>Player</code> owns one output stream for its whole lifetime. Every
 method below acts on that stream, so starting a track never reopens the device.</p>
 
-<pre data-lang=""><code>import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
 
-player = sound_rs.Player()                 # opens the default device
-player.play_file(&quot;first.flac&quot;)             # returns immediately
+player = sound_rs.Player()                 <span class="tok-com"># opens the default device</span>
+player.play_file(<span class="tok-str">&quot;first.flac&quot;</span>)             <span class="tok-com"># returns immediately</span>
 player.wait()
 
-player.play_file(&quot;second.mp3&quot;)             # reuses the open device
+player.play_file(<span class="tok-str">&quot;second.mp3&quot;</span>)             <span class="tok-com"># reuses the open device</span>
 player.stop()
-del player                                 # closes the stream</code></pre><div class="note"><b>Use it as a context manager</b><code>with sound_rs.Player() as player:</code> stops playback and joins the decoder on exit, including when an exception is raised. The output stream remains open until the player object is destroyed; a bound variable can keep it alive after the block.</div>
+<span class="tok-key">del</span> player                                 <span class="tok-com"># closes the stream</span></code></pre><div class="note"><b>Use it as a context manager</b><code>with sound_rs.Player() as player:</code> stops playback and joins the decoder on exit, including when an exception is raised. The output stream remains open until the player object is destroyed; a bound variable can keep it alive after the block.</div>
 <h2 id="lifecycle">Lifecycle</h2>
 <table>
   <tr><th>State</th><th>What it means</th><th>Leaves it</th></tr>
@@ -87,33 +87,33 @@ Codec/container support determines positioning accuracy and seek cost.</p>
 <code>SoundRsError(code="usage")</code>; a fed stream or stopped player cannot seek.
 After natural file completion, seek or resume restarts the current file, including the last
 file reached through a queue.</p>
-<pre data-lang=""><code>player.play_file(&quot;track.flac&quot;)
-player.seek(90.5)          # 1:30.5
+<pre data-lang=""><code>player.play_file(<span class="tok-str">&quot;track.flac&quot;</span>)
+player.seek(<span class="tok-num">90.5</span>)          <span class="tok-com"># 1:30.5</span>
 player.wait()
-print(player.position)     # ~ track length, not the seek offset</code></pre><div class="note"><b>Seeking past the end</b>Requests beyond the track are clamped to the last frame. <code>position</code> keeps counting from the seek target, so <code>duration</code> and <code>position</code> stay in the same units.</div>
+print(player.position)     <span class="tok-com"># ~ track length, not the seek offset</span></code></pre><div class="note"><b>Seeking past the end</b>Requests beyond the track are clamped to the last frame. <code>position</code> keeps counting from the seek target, so <code>duration</code> and <code>position</code> stay in the same units.</div>
 <h2 id="volume">Volume</h2>
 <p>Applied in the callback, so it changes instantly and does not touch the decoded data.
 Range is 0 to 4; values outside are clamped. Volume 1.0 is unity.</p>
-<pre data-lang=""><code>player.volume = 0.25       # quiet
-player.volume = 1.0        # unity</code></pre>
+<pre data-lang=""><code>player.volume = <span class="tok-num">0.25</span>       <span class="tok-com"># quiet</span>
+player.volume = <span class="tok-num">1.0</span>        <span class="tok-com"># unity</span></code></pre>
 <h2 id="position">Position and duration</h2>
 <p>Both are seconds, read from the audio clock, not from wall time. For files the duration
 comes from the container header and is available right after <code>play_file</code>. For
 arrays it is the array length divided by the sample rate.</p>
-<pre data-lang=""><code>player.play_file(&quot;track.mp3&quot;)
-print(player.duration)     # 213.4
-print(player.position)     # 0.0
-print(player.is_playing)   # True</code></pre>
+<pre data-lang=""><code>player.play_file(<span class="tok-str">&quot;track.mp3&quot;</span>)
+print(player.duration)     <span class="tok-com"># 213.4</span>
+print(player.position)     <span class="tok-com"># 0.0</span>
+print(player.is_playing)   <span class="tok-com"># True</span></code></pre>
 <h2 id="queue">Queue</h2>
 <p><code>enqueue</code> requires an active file source started with <code>play_file</code>;
 array/feed modes reject it. When the current file ends, the decoder opens the next and continues
 on the same stream. Rate and channel count may differ between tracks. Pausing preserves the queue.</p>
-<pre data-lang=""><code>with sound_rs.Player() as player:
-    player.play_file(&quot;first.flac&quot;)
-    player.enqueue(&quot;second.mp3&quot;)
-    player.enqueue(&quot;third.wav&quot;)
-    print(player.queue)        # [&#x27;second.mp3&#x27;, &#x27;third.wav&#x27;]
-    player.wait()              # plays all three</code></pre>
+<pre data-lang=""><code><span class="tok-key">with</span> sound_rs.Player() <span class="tok-key">as</span> player:
+    player.play_file(<span class="tok-str">&quot;first.flac&quot;</span>)
+    player.enqueue(<span class="tok-str">&quot;second.mp3&quot;</span>)
+    player.enqueue(<span class="tok-str">&quot;third.wav&quot;</span>)
+    print(player.queue)        <span class="tok-com"># [&#x27;second.mp3&#x27;, &#x27;third.wav&#x27;]</span>
+    player.wait()              <span class="tok-com"># plays all three</span></code></pre>
 <h2 id="feed">Pushing audio from Python</h2>
 <p>For synthesis or a network stream, feed samples instead of a file. <code>feed</code> blocks
 while the buffer is full, so a fast producer cannot exhaust memory. If the buffer cannot drain
@@ -125,14 +125,14 @@ cleanly; <code>wait()</code> includes the final output drain. <code>end_feed()</
 for ring space while it flushes the resampler tail, so resume a paused player first.
 <code>end_feed()</code> requires a fed source; after a finished feed, call
 <code>begin_feed()</code> to start another.</p>
-<pre data-lang=""><code>import numpy as np
-import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> numpy <span class="tok-key">as</span> np
+<span class="tok-key">import</span> sound_rs
 
 player = sound_rs.Player()
-player.begin_feed(48000)
-for _ in range(100):
-    block = (0.2 * np.sin(np.arange(4800) * 0.057)).astype(np.float32)
-    player.feed(block)         # returns when the buffer has room
+player.begin_feed(<span class="tok-num">48000</span>)
+<span class="tok-key">for</span> _ <span class="tok-key">in</span> range(<span class="tok-num">100</span>):
+    block = (<span class="tok-num">0.2</span> * np.sin(np.arange(<span class="tok-num">4800</span>) * <span class="tok-num">0.057</span>)).astype(np.float32)
+    player.feed(block)         <span class="tok-com"># returns when the buffer has room</span>
 player.end_feed()
 player.wait()</code></pre><div class="note"><b>Feed at the device rate to avoid conversion</b>Non-device rates are resampled with retained filter state across blocks. Query <code>player.sample_rate</code> for the device rate.</div>
 <h2 id="threading">Threading and the GIL</h2>
@@ -146,10 +146,10 @@ separate instances; a worker may call <code>sound_rs.play_audio</code> because t
 creates and disposes its own player there.</p>
 
 <h2 id="devices">Device selection</h2>
-<pre data-lang=""><code>import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
 
 print(sound_rs.list_devices())
-player = sound_rs.Player(device=&quot;MacBook Pro Speakers&quot;)
+player = sound_rs.Player(device=<span class="tok-str">&quot;MacBook Pro Speakers&quot;</span>)
 print(player.device, player.sample_rate, player.channels)</code></pre>
 <p>The device is opened once, at construction. A backend failure is signaled atomically and
 reported as <code>SoundRsError(code="device")</code>; create a new Player to reopen it.
@@ -163,7 +163,7 @@ Physical disconnect behavior still needs device testing on each platform.</p>
   <aside class="toc"><h2>On this page</h2><a href="#lifecycle">Lifecycle</a><a href="#controls">Controls</a><a href="#seek">Seeking</a><a href="#volume">Volume</a><a href="#position">Position and duration</a><a href="#queue">Queue</a><a href="#feed">Pushing audio from Python</a><a href="#threading">Threading and the GIL</a><a href="#devices">Device selection</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.8.0 — MIT</span>
+  <span>sound_rs v0.8.1 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

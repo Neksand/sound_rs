@@ -31,8 +31,8 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
-  <a class="brand" href="index.html">sound_rs</a>
-  <span class="ver">v0.8.0</span>
+  <a class="brand" href="index.html">sound<span>_rs</span></a>
+  <span class="ver">v0.8.1</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -58,7 +58,7 @@ Every file-path argument accepts <code>str</code> or <code>os.PathLike[str]</cod
 <code>.code</code>; see <a href="guarantees.html#errors">error codes</a>.</p>
 
 <h2 id="play-audio">play_audio</h2>
-<pre data-lang=""><code>sound_rs.play_audio(file_path: str | os.PathLike[str], device: str | None = None) -&gt; None</code></pre>
+<pre data-lang=""><code>sound_rs.play_audio(file_path: str | os.PathLike[str], device: str | <span class="tok-key">None</span> = <span class="tok-key">None</span>) -&gt; <span class="tok-key">None</span></code></pre>
 <p>Plays a file and blocks until it ends, releasing the GIL while waiting for playback.
 Opens the output device for this call; startup cost depends on the backend and device.
 Use <a href="#player">Player</a> for repeated playback.</p>
@@ -69,10 +69,10 @@ Use <a href="#player">Player</a> for repeated playback.</p>
 </ul>
 <p>Raises <code>SoundRsError</code> for an unreadable file, a missing device, or a device that
 disconnects mid-playback.</p>
-<pre data-lang=""><code>import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
 
-sound_rs.play_audio(&quot;music.flac&quot;)
-sound_rs.play_audio(&quot;music.flac&quot;, device=&quot;MacBook Pro Speakers&quot;)</code></pre>
+sound_rs.play_audio(<span class="tok-str">&quot;music.flac&quot;</span>)
+sound_rs.play_audio(<span class="tok-str">&quot;music.flac&quot;</span>, device=<span class="tok-str">&quot;MacBook Pro Speakers&quot;</span>)</code></pre>
 <h2 id="is-supported-format">is_supported_format</h2>
 <pre data-lang=""><code>sound_rs.is_supported_format(file_path: str | os.PathLike[str]) -&gt; bool</code></pre>
 <p>Probes the container header. Does not decode or verify codec support and packet integrity.
@@ -93,12 +93,12 @@ duration is a number; this function does not return <code>None</code>.</p>
 <code>frames</code>, <code>codec</code> and <code>bit_depth</code>. Fields the container does
 not provide are <code>None</code>; missing rate/channel information can require one packet.
 This is the agent-friendly alternative to the <code>get_audio_info</code> tuple.</p>
-<pre data-lang=""><code>info = sound_rs.probe(&quot;voice.m4a&quot;)
-print(info[&quot;sample_rate&quot;], info[&quot;channels&quot;], info[&quot;codec&quot;])</code></pre>
+<pre data-lang=""><code>info = sound_rs.probe(<span class="tok-str">&quot;voice.m4a&quot;</span>)
+print(info[<span class="tok-str">&quot;sample_rate&quot;</span>], info[<span class="tok-str">&quot;channels&quot;</span>], info[<span class="tok-str">&quot;codec&quot;</span>])</code></pre>
 <h2 id="load">load</h2>
-<pre data-lang=""><code>sound_rs.load(file_path: str | os.PathLike[str], sample_rate: int | None = None,
-              mono: bool = False, offset: float = 0.0,
-              duration: float | None = None) -&gt; tuple[numpy.ndarray, int]</code></pre>
+<pre data-lang=""><code>sound_rs.load(file_path: str | os.PathLike[str], sample_rate: int | <span class="tok-key">None</span> = <span class="tok-key">None</span>,
+              mono: bool = <span class="tok-key">False</span>, offset: float = <span class="tok-num">0.0</span>,
+              duration: float | <span class="tok-key">None</span> = <span class="tok-key">None</span>) -&gt; tuple[numpy.ndarray, int]</code></pre>
 <p>Decodes to float32 with shape <code>(frames, channels)</code>, returning the array and rate.
 Optional <code>sample_rate</code> resamples, <code>mono</code> folds channels, and
 <code>offset</code>/<code>duration</code> select a window in seconds. Times must be finite and
@@ -112,10 +112,10 @@ positive; invalid options raise <code>SoundRsError(code="usage")</code> before f
 <code>mono=True</code> averages channels before resampling.</p>
 
 <h2 id="load-many">load_many</h2>
-<pre data-lang=""><code>sound_rs.load_many(paths: Sequence[str | os.PathLike[str]], threads: int | None = None,
-                   sample_rate: int | None = None, mono: bool = False,
-                   on_error: str = &quot;raise&quot;)
-    -&gt; list[tuple[numpy.ndarray, int] | None]</code></pre>
+<pre data-lang=""><code>sound_rs.load_many(paths: Sequence[str | os.PathLike[str]], threads: int | <span class="tok-key">None</span> = <span class="tok-key">None</span>,
+                   sample_rate: int | <span class="tok-key">None</span> = <span class="tok-key">None</span>, mono: bool = <span class="tok-key">False</span>,
+                   on_error: str = <span class="tok-str">&quot;raise&quot;</span>)
+    -&gt; list[tuple[numpy.ndarray, int] | <span class="tok-key">None</span>]</code></pre>
 <p>Decodes in parallel with a Rayon pool, releasing the GIL. Order matches <code>paths</code>.
 <code>threads=None</code> or <code>threads=0</code> uses the automatic worker count. With
 <code>on_error="raise"</code> the first failure in input order raises; with
@@ -123,10 +123,10 @@ positive; invalid options raise <code>SoundRsError(code="usage")</code> before f
 decodes. Any other value raises <code>SoundRsError(code="usage")</code> before decoding. A
 requested sample rate must be positive, including for an empty batch. Optional rate and mono
 conversion apply to every file; the whole batch is retained in memory.</p>
-<pre data-lang=""><code>clips = sound_rs.load_many([&quot;a.flac&quot;, &quot;b.flac&quot;], threads=2, on_error=&quot;skip&quot;)
-good = [clip for clip in clips if clip is not None]</code></pre>
+<pre data-lang=""><code>clips = sound_rs.load_many([<span class="tok-str">&quot;a.flac&quot;</span>, <span class="tok-str">&quot;b.flac&quot;</span>], threads=<span class="tok-num">2</span>, on_error=<span class="tok-str">&quot;skip&quot;</span>)
+good = [clip <span class="tok-key">for</span> clip <span class="tok-key">in</span> clips <span class="tok-key">if</span> clip <span class="tok-key">is</span> <span class="tok-key">not</span> <span class="tok-key">None</span>]</code></pre>
 <h2 id="play-array">play_array</h2>
-<pre data-lang=""><code>sound_rs.play_array(array: numpy.ndarray, sample_rate: int, layout: str = &quot;channels&quot;) -&gt; None</code></pre>
+<pre data-lang=""><code>sound_rs.play_array(array: numpy.ndarray, sample_rate: int, layout: str = <span class="tok-str">&quot;channels&quot;</span>) -&gt; <span class="tok-key">None</span></code></pre>
 <p>Plays a float32 array: <code>(frames,)</code> for mono or, by default,
 <code>(channels, frames)</code> for multichannel. Pass <code>layout="frames"</code> for
 <code>(frames, channels)</code> — the layout <code>load</code> returns. Converts to the device
@@ -136,11 +136,11 @@ layout and resamples if the rate differs, then blocks until playback ends.</p>
 samples, and <code>SoundRsError(code="device")</code> for device failures.</p>
 
 <h2 id="play-sine-wave">play_sine_wave</h2>
-<pre data-lang=""><code>sound_rs.play_sine_wave(frequency: float, duration: float, sample_rate: int) -&gt; None</code></pre>
+<pre data-lang=""><code>sound_rs.play_sine_wave(frequency: float, duration: float, sample_rate: int) -&gt; <span class="tok-key">None</span></code></pre>
 <p>Generates a mono sine tone at half scale and plays it. Useful for checking that audio
 output works at all. Frequency and duration must be finite and non-negative, and the sample
 rate positive; invalid values raise <code>SoundRsError(code="usage")</code> before a device opens.</p>
-<pre data-lang=""><code>sound_rs.play_sine_wave(440.0, 1.0, 44100)</code></pre>
+<pre data-lang=""><code>sound_rs.play_sine_wave(<span class="tok-num">440.0</span>, <span class="tok-num">1.0</span>, <span class="tok-num">44100</span>)</code></pre>
 <h2 id="cli">cli</h2>
 <pre data-lang=""><code>sound_rs.cli() -&gt; int</code></pre>
 <p>Entry point for the <code>soundrs</code> console script; reads <code>sys.argv</code> and
@@ -149,7 +149,7 @@ returns an exit code. You do not call it from Python — see
 
 <h2 id="write">write</h2>
 <pre data-lang=""><code>sound_rs.write(file_path: str | os.PathLike[str], audio, sample_rate: int,
-               subtype: str = &quot;pcm16&quot;) -&gt; None</code></pre>
+               subtype: str = <span class="tok-str">&quot;pcm16&quot;</span>) -&gt; <span class="tok-key">None</span></code></pre>
 <p>Writes float32 audio to a WAV file. The array is <code>(frames,)</code> for mono or
 <code>(frames, channels)</code> — the same layout <code>load</code> returns, so
 <code>sound_rs.write(path, *sound_rs.load(src))</code> round-trips. Samples outside −1…1 are
@@ -163,16 +163,16 @@ infinity, incomplete frames, and files too large for classic RIFF are rejected w
 <code>code="usage"</code> before opening the destination. A file-write failure has
 <code>code="io"</code>. Encoding and disk I/O release the GIL after copying the array.
 Read-only and strided float32 arrays are accepted; float64 remains a <code>TypeError</code>.</p>
-<pre data-lang=""><code>audio, rate = sound_rs.load(&quot;take.flac&quot;)
-sound_rs.write(&quot;take.wav&quot;, audio, rate, subtype=&quot;pcm24&quot;)</code></pre>
+<pre data-lang=""><code>audio, rate = sound_rs.load(<span class="tok-str">&quot;take.flac&quot;</span>)
+sound_rs.write(<span class="tok-str">&quot;take.wav&quot;</span>, audio, rate, subtype=<span class="tok-str">&quot;pcm24&quot;</span>)</code></pre>
 <h2 id="write-bytes">write_bytes</h2>
-<pre data-lang=""><code>sound_rs.write_bytes(audio, sample_rate: int, subtype: str = &quot;pcm16&quot;) -&gt; bytes</code></pre>
+<pre data-lang=""><code>sound_rs.write_bytes(audio, sample_rate: int, subtype: str = <span class="tok-str">&quot;pcm16&quot;</span>) -&gt; bytes</code></pre>
 <p>Encodes the same <code>(frames,)</code> or <code>(frames, channels)</code> float32 input as
 <a href="#write">write</a> and returns the complete WAV file as <code>bytes</code>. Nothing is
 written to disk. Validation and error codes match <code>write</code>; encoding releases the
 GIL. Useful for HTTP responses, object storage and tests.</p>
-<pre data-lang=""><code>raw = sound_rs.write_bytes(audio, rate, subtype=&quot;pcm24&quot;)
-open(&quot;take.wav&quot;, &quot;wb&quot;).write(raw)</code></pre>
+<pre data-lang=""><code>raw = sound_rs.write_bytes(audio, rate, subtype=<span class="tok-str">&quot;pcm24&quot;</span>)
+open(<span class="tok-str">&quot;take.wav&quot;</span>, <span class="tok-str">&quot;wb&quot;</span>).write(raw)</code></pre>
 <h2 id="load-bytes">load_bytes</h2>
 <pre data-lang=""><code>sound_rs.load_bytes(data: bytes) -&gt; tuple[numpy.ndarray, int]</code></pre>
 <p>Decodes bytes to a float32 <code>(frames, channels)</code> array and its sample rate.
@@ -186,7 +186,7 @@ an unexpected EOF may yield a decodable prefix.</p>
 pass the name to <code>play_audio</code> or <code>Player</code>.</p>
 
 <h2 id="recorder">Recorder</h2>
-<pre data-lang=""><code>sound_rs.Recorder(device: str | None = None)</code></pre>
+<pre data-lang=""><code>sound_rs.Recorder(device: str | <span class="tok-key">None</span> = <span class="tok-key">None</span>)</code></pre>
 <p>Opens an input device. Raises <code>SoundRsError</code> with <code>code="device"</code> when
 there is no microphone or the OS denies access.</p>
 <table>
@@ -204,8 +204,8 @@ there is no microphone or the OS denies access.</p>
 <code>Recorder(device=...)</code> accepts.</p>
 
 <h2 id="decoder">Decoder</h2>
-<pre data-lang=""><code>sound_rs.Decoder(file_path, block_frames: int = 48000,
-                 sample_rate: int | None = None, mono: bool = False)</code></pre>
+<pre data-lang=""><code>sound_rs.Decoder(file_path, block_frames: int = <span class="tok-num">48000</span>,
+                 sample_rate: int | <span class="tok-key">None</span> = <span class="tok-key">None</span>, mono: bool = <span class="tok-key">False</span>)</code></pre>
 <p>Incremental decoder for files larger than memory. Returns float32
 <code>(frames, channels)</code> blocks, with the same channel/delay handling as
 <code>load</code>. <code>sample_rate</code> resamples with retained filter state and
@@ -221,11 +221,11 @@ there is no microphone or the OS denies access.</p>
 </table>
 <p>Iteration returns blocks until EOF. The object is a context manager. For AAC-in-MP4,
 the streaming path can trim tail padding that a whole-file <code>load</code> may retain.</p>
-<pre data-lang=""><code>with sound_rs.Decoder(&quot;long.flac&quot;, block_frames=4800, sample_rate=16000, mono=True) as d:
-    for block in d:
-        process(block)          # (4800, 1) float32 until the final partial block</code></pre>
+<pre data-lang=""><code><span class="tok-key">with</span> sound_rs.Decoder(<span class="tok-str">&quot;long.flac&quot;</span>, block_frames=<span class="tok-num">4800</span>, sample_rate=<span class="tok-num">16000</span>, mono=<span class="tok-key">True</span>) <span class="tok-key">as</span> d:
+    <span class="tok-key">for</span> block <span class="tok-key">in</span> d:
+        process(block)          <span class="tok-com"># (4800, 1) float32 until the final partial block</span></code></pre>
 <h2 id="player">Player</h2>
-<pre data-lang=""><code>sound_rs.Player(device: str | None = None)</code></pre>
+<pre data-lang=""><code>sound_rs.Player(device: str | <span class="tok-key">None</span> = <span class="tok-key">None</span>)</code></pre>
 <p>Opens one output stream and keeps it open. Device name matching is exact; the default device
 is used when omitted. Create, use and destroy it on the same thread. A <code>with</code> block
 stops playback on exit; the device stream closes when the object is destroyed.</p>
@@ -268,13 +268,13 @@ the input and prepares it for the device, then returns while playback continues.
   <tr><td class="num">latency</td><td>float | None</td><td>Last device latency in milliseconds</td></tr>
 </table>
 
-<pre data-lang=""><code>import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
 
-with sound_rs.Player() as player:
-    player.play_file(&quot;track.flac&quot;)
-    while player.position &lt; 10:
-        pass                      # do work while it plays
-    player.seek(120.0)
+<span class="tok-key">with</span> sound_rs.Player() <span class="tok-key">as</span> player:
+    player.play_file(<span class="tok-str">&quot;track.flac&quot;</span>)
+    <span class="tok-key">while</span> player.position &lt; <span class="tok-num">10</span>:
+        <span class="tok-key">pass</span>                      <span class="tok-com"># do work while it plays</span>
+    player.seek(<span class="tok-num">120.0</span>)
     player.wait()</code></pre>
 <h2 id="exceptions">Exceptions</h2>
 <table>
@@ -291,7 +291,7 @@ with sound_rs.Player() as player:
   <aside class="toc"><h2>On this page</h2><a href="#module">Module</a><a href="#play-audio">play_audio</a><a href="#is-supported-format">is_supported_format</a><a href="#get-audio-info">get_audio_info</a><a href="#probe">probe</a><a href="#load">load</a><a href="#load-many">load_many</a><a href="#play-array">play_array</a><a href="#play-sine-wave">play_sine_wave</a><a href="#cli">cli</a><a href="#write">write</a><a href="#write-bytes">write_bytes</a><a href="#load-bytes">load_bytes</a><a href="#list-devices">list_devices</a><a href="#recorder">Recorder</a><a href="#list-input-devices">list_input_devices</a><a href="#decoder">Decoder</a><a href="#player">Player</a><a href="#exceptions">Exceptions</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.8.0 — MIT</span>
+  <span>sound_rs v0.8.1 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

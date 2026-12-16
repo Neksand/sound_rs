@@ -31,8 +31,8 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
-  <a class="brand" href="index.html">sound_rs</a>
-  <span class="ver">v0.8.0</span>
+  <a class="brand" href="index.html">sound<span>_rs</span></a>
+  <span class="ver">v0.8.1</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -48,7 +48,7 @@
 <p class="lead">One command. Wheels carry the decoders, so no ffmpeg or development headers
 are needed.</p>
 
-<pre data-lang="bash"><code>pip install sound_rs</code></pre>
+<pre data-lang="bash"><code><span class="tok-key">pip</span> install sound_rs</code></pre>
 <h2 id="requirements">Requirements</h2>
 <ul>
   <li>Python 3.10 or newer, CPython.</li>
@@ -72,24 +72,24 @@ wheel installs on 3.10 through 3.14. Other musl architectures, PyPy and other ar
 fall back to the source distribution, which needs a Rust toolchain.</p>
 
 <h2 id="from-source">From source</h2>
-<pre data-lang="bash"><code>git clone https://github.com/Neksand/sound_rs
-cd sound_rs
-pip install maturin
-maturin develop --release</code></pre>
+<pre data-lang="bash"><code><span class="tok-key">git</span> clone https://github.com/Neksand/sound_rs
+<span class="tok-key">cd</span> sound_rs
+<span class="tok-key">pip</span> install <span class="tok-key">maturin</span>
+<span class="tok-key">maturin</span> develop --release</code></pre>
 <h2 id="linux-audio">Linux audio</h2>
 <p>Playback uses ALSA through <code>cpal</code>. The Linux wheels bundle the ALSA runtime
 library, so <code>import sound_rs</code>, decoding, metadata and <code>soundrs info</code>
 work in a slim container without installing system packages. Playback still needs an output
 device; with none, it raises <code>SoundRsError(code="device")</code>.</p>
 <p>Source builds need the ALSA development headers:</p>
-<pre data-lang="bash"><code>sudo apt install libasound2-dev      # Debian / Ubuntu
-sudo dnf install alsa-lib-devel      # Fedora</code></pre><div class="note"><b>Alpine and musl</b>An x86_64 musllinux wheel is published. Other musl architectures fall back to the source distribution, which needs Rust plus <code>alsa-lib-dev</code>. The wheel does not require a separate ALSA runtime install.</div>
+<pre data-lang="bash"><code><span class="tok-key">sudo</span> <span class="tok-key">apt</span> install libasound2-dev      <span class="tok-com"># Debian / Ubuntu</span>
+<span class="tok-key">sudo</span> <span class="tok-key">dnf</span> install alsa-lib-devel      <span class="tok-com"># Fedora</span></code></pre><div class="note"><b>Alpine and musl</b>An x86_64 musllinux wheel is published. Other musl architectures fall back to the source distribution, which needs Rust plus <code>alsa-lib-dev</code>. The wheel does not require a separate ALSA runtime install.</div>
 <h2 id="check">Check it works</h2>
-<pre data-lang=""><code>import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
 
 print(sound_rs.__version__)
-print(sound_rs.list_devices())        # [(0, &#x27;MacBook Pro Speakers&#x27;, True), ...]
-print(sound_rs.get_audio_info(&quot;song.mp3&quot;))</code></pre>
+print(sound_rs.list_devices())        <span class="tok-com"># [(0, &#x27;MacBook Pro Speakers&#x27;, True), ...]</span>
+print(sound_rs.get_audio_info(<span class="tok-str">&quot;song.mp3&quot;</span>))</code></pre>
 <p>From a terminal, <code>soundrs --help</code> prints the same check as a command, with the
 documentation link. See <a href="cli.html">Command line</a>.</p>
 <p>No sound, or an empty device list? See <a href="faq.html">Troubleshooting</a>.</p>
@@ -99,7 +99,7 @@ documentation link. See <a href="cli.html">Command line</a>.</p>
   <aside class="toc"><h2>On this page</h2><a href="#requirements">Requirements</a><a href="#from-source">From source</a><a href="#linux-audio">Linux audio</a><a href="#check">Check it works</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.8.0 — MIT</span>
+  <span>sound_rs v0.8.1 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

@@ -31,8 +31,8 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
-  <a class="brand" href="index.html">sound_rs</a>
-  <span class="ver">v0.8.0</span>
+  <a class="brand" href="index.html">sound<span>_rs</span></a>
+  <span class="ver">v0.8.1</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -49,18 +49,18 @@
 when you move from sounddevice, soundfile, pydub or playsound to sound_rs.</p>
 
 <h2 id="sounddevice">From sounddevice</h2>
-<pre data-lang=""><code># before
-import sounddevice as sd
-import soundfile as sf
+<pre data-lang=""><code><span class="tok-com"># before</span>
+<span class="tok-key">import</span> sounddevice <span class="tok-key">as</span> sd
+<span class="tok-key">import</span> soundfile <span class="tok-key">as</span> sf
 
-data, rate = sf.read(&quot;track.flac&quot;)
+data, rate = sf.read(<span class="tok-str">&quot;track.flac&quot;</span>)
 sd.play(data, rate)
 sd.wait()
 
-# after
-import sound_rs
+<span class="tok-com"># after</span>
+<span class="tok-key">import</span> sound_rs
 
-sound_rs.play_audio(&quot;track.flac&quot;)</code></pre>
+sound_rs.play_audio(<span class="tok-str">&quot;track.flac&quot;</span>)</code></pre>
 <p>You lose the array, which you did not need for playback, and gain no ffmpeg and no
 per-call device setup. If you do need the samples, <code>sound_rs.load</code> returns them in
 the same shape as <code>sf.read</code>.</p>
@@ -69,25 +69,25 @@ the same shape as <code>sf.read</code>.</p>
 object.</p>
 
 <h2 id="soundfile">From soundfile</h2>
-<pre data-lang=""><code># before
-import soundfile as sf
-data, rate = sf.read(&quot;track.m4a&quot;, dtype=&quot;float32&quot;)
+<pre data-lang=""><code><span class="tok-com"># before</span>
+<span class="tok-key">import</span> soundfile <span class="tok-key">as</span> sf
+data, rate = sf.read(<span class="tok-str">&quot;track.m4a&quot;</span>, dtype=<span class="tok-str">&quot;float32&quot;</span>)
 
-# after
-import sound_rs
-data, rate = sound_rs.load(&quot;track.m4a&quot;)</code></pre><div class="note"><b>AAC and M4A</b>libsndfile cannot read MP4/AAC. That is the case where this swap is not optional.</div>
+<span class="tok-com"># after</span>
+<span class="tok-key">import</span> sound_rs
+data, rate = sound_rs.load(<span class="tok-str">&quot;track.m4a&quot;</span>)</code></pre><div class="note"><b>AAC and M4A</b>libsndfile cannot read MP4/AAC. That is the case where this swap is not optional.</div>
 <h2 id="pydub">From pydub</h2>
-<pre data-lang=""><code># before — needs an ffmpeg binary on PATH
-from pydub import AudioSegment
-from pydub.playback import play
+<pre data-lang=""><code><span class="tok-com"># before — needs an ffmpeg binary on PATH</span>
+<span class="tok-key">from</span> pydub <span class="tok-key">import</span> AudioSegment
+<span class="tok-key">from</span> pydub.playback <span class="tok-key">import</span> play
 
-segment = AudioSegment.from_file(&quot;track.mp3&quot;)
+segment = AudioSegment.from_file(<span class="tok-str">&quot;track.mp3&quot;</span>)
 play(segment)
 
-# after
-import sound_rs
+<span class="tok-com"># after</span>
+<span class="tok-key">import</span> sound_rs
 
-sound_rs.play_audio(&quot;track.mp3&quot;)</code></pre>
+sound_rs.play_audio(<span class="tok-str">&quot;track.mp3&quot;</span>)</code></pre>
 <p>No subprocess, no temporary WAV, no ffmpeg install step for your users. Note that pydub's
 last release is 0.25.1 (March 2021), and it imports the removed <code>audioop</code> module
 on Python 3.13 unless you also install <code>audioop-lts</code>. The trade: pydub also does
@@ -96,20 +96,20 @@ WAV is <code>sound_rs.load()</code> followed by <code>sound_rs.write()</code>, o
 <code>soundrs convert in out.wav</code>.</p>
 
 <h2 id="playsound">From playsound / simpleaudio</h2>
-<pre data-lang=""><code># before — one shot, no controls, format support varies by platform
-from playsound import playsound
+<pre data-lang=""><code><span class="tok-com"># before — one shot, no controls, format support varies by platform</span>
+<span class="tok-key">from</span> playsound <span class="tok-key">import</span> playsound
 
-playsound(&quot;track.mp3&quot;)
+playsound(<span class="tok-str">&quot;track.mp3&quot;</span>)
 
-# after
-import sound_rs
+<span class="tok-com"># after</span>
+<span class="tok-key">import</span> sound_rs
 
-sound_rs.play_audio(&quot;track.mp3&quot;)</code></pre>
+sound_rs.play_audio(<span class="tok-str">&quot;track.mp3&quot;</span>)</code></pre>
 <p>The wheel includes the same decoder families on each supported platform. The playback
 wait releases the GIL; device setup and teardown still depend on the backend.</p>
 
 <h2 id="tradeoffs">What you gain, what you give up</h2>
-<table>
+<table class="compare">
   <tr><th></th><th>sound_rs</th><th>soundfile + sounddevice</th><th>pydub</th><th>playsound / playsound3</th></tr>
   <tr><td>Formats</td><td>WAV, FLAC, MP3, OGG, M4A/AAC/ALAC, Opus, AIFF, CAF</td><td>WAV, FLAC, MP3, OGG; no AAC</td><td>anything ffmpeg reads</td><td>varies by OS backend</td></tr>
   <tr><td>External tools</td><td>none</td><td>libsndfile + PortAudio</td><td>ffmpeg binary</td><td>OS backend</td></tr>
@@ -127,7 +127,7 @@ wait releases the GIL; device setup and teardown still depend on the backend.</p
   <aside class="toc"><h2>On this page</h2><a href="#sounddevice">From sounddevice</a><a href="#soundfile">From soundfile</a><a href="#pydub">From pydub</a><a href="#playsound">From playsound / simpleaudio</a><a href="#tradeoffs">What you gain, what you give up</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.8.0 — MIT</span>
+  <span>sound_rs v0.8.1 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

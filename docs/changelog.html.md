@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.1
+
+- Rewritten README / PyPI page: quickstart, comparison with soundfile+sounddevice, pydub and playsound, current 2026-11-12 benchmark headline with the rows where sound_rs loses, and migration links.
+
+- Docs site: colour accents and Python/bash syntax highlighting, current benchmark tables, retitled migration page, FAQ entries for playing MP3 without ffmpeg, the pydub trade-offs, WAV conversion and NumPy, plus social cards, JSON-LD and favicon.
+
+- Repository: contributing and security guides, issue/PR templates, and a runnable no-device `examples/demo.py`. No runtime code changes.
+
 ## 0.8.0
 
 - Decode Opus in Ogg (`.opus`, `.ogg`) and WebM/Matroska (`.webm`, `.mkv`) through pure-Rust `symphonia-opus`; no system libopus and no C build dependency.

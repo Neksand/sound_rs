@@ -2,6 +2,8 @@
 
 sound_rs plays, streams, decodes, records and writes the audio formats people actually have — MP3, FLAC, WAV, OGG/Vorbis, M4A/AAC/ALAC, Opus in Ogg/WebM, AIFF and CAF — from a single wheel. The decoders are compiled in: no ffmpeg binary, no PortAudio install, no libsndfile. Linux wheels bundle the ALSA runtime, and array APIs need NumPy.
 
+MP3FLACWAVOGGM4A/AACOpusAIFFCAF
+
 Figures above are local 2026-11-12 measurements on one Apple M5 Pro, not device guarantees. The [benchmark page](benchmarks.html) has the method, the full tables and the rows where sound_rs loses.
 
 ```bash

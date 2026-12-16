@@ -25,8 +25,9 @@ Works with Python 3.10+ (one stable-ABI wheel per platform).
 **Documentation:** [neksand.github.io/sound_rs](https://neksand.github.io/sound_rs/) — guides,
 API reference, CLI, benchmark methodology and [migration recipes](https://neksand.github.io/sound_rs/migration.html).
 
-**Latest release:** [0.8.0](https://github.com/Neksand/sound_rs/releases/tag/v0.8.0) — Opus in Ogg and WebM
-on pure-Rust Symphonia 0.6, on top of `probe()`, the streaming `Decoder`, MCP and the `soundrs` CLI.
+**Latest release:** [0.8.1](https://github.com/Neksand/sound_rs/releases/tag/v0.8.1) — documentation and
+metadata refresh (no runtime changes). [0.8.0](https://github.com/Neksand/sound_rs/releases/tag/v0.8.0) added
+Opus in Ogg and WebM on pure-Rust Symphonia 0.6, on top of `probe()`, the streaming `Decoder`, MCP and the `soundrs` CLI.
 For coding agents: [llms.txt](https://neksand.github.io/sound_rs/llms.txt) and [AGENTS.md](https://github.com/Neksand/sound_rs/blob/master/AGENTS.md).
 
 ---

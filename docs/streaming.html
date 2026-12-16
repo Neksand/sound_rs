@@ -31,8 +31,8 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
-  <a class="brand" href="index.html">sound_rs</a>
-  <span class="ver">v0.8.0</span>
+  <a class="brand" href="index.html">sound<span>_rs</span></a>
+  <span class="ver">v0.8.1</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -90,15 +90,15 @@ file has to be decoded before playback can start. Streaming is a different desig
 <p>Ten minutes of 44.1 kHz stereo float32 is about 212 MB of sample payload. Decoding and
 resampling can need additional temporary buffers.</p>
 
-<pre data-lang=""><code>import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
 
-# streaming: bounded playback ring, incremental decode
-with sound_rs.Player() as player:
-    player.play_file(&quot;lecture-2h.m4a&quot;)
+<span class="tok-com"># streaming: bounded playback ring, incremental decode</span>
+<span class="tok-key">with</span> sound_rs.Player() <span class="tok-key">as</span> player:
+    player.play_file(<span class="tok-str">&quot;lecture-2h.m4a&quot;</span>)
     player.wait()
 
-# analysis: everything in RAM, decoded in parallel with other files
-clips = sound_rs.load_many([&quot;a.flac&quot;, &quot;b.flac&quot;])</code></pre>
+<span class="tok-com"># analysis: everything in RAM, decoded in parallel with other files</span>
+clips = sound_rs.load_many([<span class="tok-str">&quot;a.flac&quot;</span>, <span class="tok-str">&quot;b.flac&quot;</span>])</code></pre>
 <h2 id="caveats">Caveats</h2>
 <ul>
   <li><code>duration</code> for a streamed file comes from the header; a VBR MP3 without a
@@ -114,7 +114,7 @@ clips = sound_rs.load_many([&quot;a.flac&quot;, &quot;b.flac&quot;])</code></pre
   <aside class="toc"><h2>On this page</h2><a href="#how">How it works</a><a href="#numbers">Numbers</a><a href="#choose">play_file or load?</a><a href="#caveats">Caveats</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.8.0 — MIT</span>
+  <span>sound_rs v0.8.1 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

@@ -31,8 +31,8 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
-  <a class="brand" href="index.html">sound_rs</a>
-  <span class="ver">v0.8.0</span>
+  <a class="brand" href="index.html">sound<span>_rs</span></a>
+  <span class="ver">v0.8.1</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -49,7 +49,7 @@
 minute after <code>pip install</code> you can check that audio works and find the docs, without
 writing Python.</p>
 
-<pre data-lang="bash"><code>soundrs --help</code></pre><pre data-lang="text"><code>sound_rs — audio for Python
+<pre data-lang="bash"><code><span class="tok-key">soundrs</span> --help</code></pre><pre data-lang="text"><code>sound_rs — audio for Python
 
 Usage
   soundrs &lt;command&gt; [options]
@@ -92,20 +92,20 @@ Links
 <p><code>sound-rs</code> is installed as an alias of the same command.</p>
 
 <h2 id="examples">Examples</h2>
-<pre data-lang="bash"><code># does audio work at all?
-soundrs play ~/Music/test.flac
+<pre data-lang="bash"><code><span class="tok-com"># does audio work at all?</span>
+<span class="tok-key">soundrs</span> play ~/Music/test.flac
 
-# which device names can I pass to Player(device=...)?
-soundrs devices
+<span class="tok-com"># which device names can I pass to Player(device=...)?</span>
+<span class="tok-key">soundrs</span> devices
 
-# what is this file before writing any code?
-soundrs info podcast.m4a
+<span class="tok-com"># what is this file before writing any code?</span>
+<span class="tok-key">soundrs</span> info podcast.m4a
 
-# machine-readable metadata for scripts and agents
-soundrs info podcast.m4a --json
+<span class="tok-com"># machine-readable metadata for scripts and agents</span>
+<span class="tok-key">soundrs</span> info podcast.m4a --json
 
-# convert any supported input to WAV
-soundrs convert voice.mp3 take.wav --subtype pcm24</code></pre><pre data-lang="text"><code>$ soundrs info podcast.m4a
+<span class="tok-com"># convert any supported input to WAV</span>
+<span class="tok-key">soundrs</span> convert voice.mp3 take.wav --subtype pcm24</code></pre><pre data-lang="text"><code>$ soundrs info podcast.m4a
 file         podcast.m4a
 sample rate  44100 Hz
 channels     2
@@ -133,9 +133,9 @@ The MCP client launches the server; paths are local to that process.</p>
 
 <h2 id="install-check">Checking an install</h2>
 <p>After <code>pip install sound_rs</code>:</p>
-<pre data-lang="bash"><code>soundrs --version      # soundrs 0.2.2
-soundrs devices        # a device list means the audio backend loaded
-soundrs play test.wav  # actual output</code></pre>
+<pre data-lang="bash"><code><span class="tok-key">soundrs</span> --version      <span class="tok-com"># soundrs 0.2.2</span>
+<span class="tok-key">soundrs</span> devices        <span class="tok-com"># a device list means the audio backend loaded</span>
+<span class="tok-key">soundrs</span> play test.wav  <span class="tok-com"># actual output</span></code></pre>
 <p>If any of these fail with an import or library error, the audio backend did not load — see
 <a href="faq.html">Troubleshooting</a>. Decoding and <code>soundrs info</code> do not need an
 output device at all.</p>
@@ -145,7 +145,7 @@ output device at all.</p>
   <aside class="toc"><h2>On this page</h2><a href="#commands">Commands</a><a href="#examples">Examples</a><a href="#mcp">MCP server for AI agents</a><a href="#install-check">Checking an install</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.8.0 — MIT</span>
+  <span>sound_rs v0.8.1 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

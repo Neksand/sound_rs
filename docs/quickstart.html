@@ -31,8 +31,8 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
-  <a class="brand" href="index.html">sound_rs</a>
-  <span class="ver">v0.8.0</span>
+  <a class="brand" href="index.html">sound<span>_rs</span></a>
+  <span class="ver">v0.8.1</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -48,59 +48,59 @@
 <p class="lead">Five recipes. Each one runs as written.</p>
 
 <h2 id="play">Play a file</h2>
-<pre data-lang=""><code>import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
 
-sound_rs.play_audio(&quot;music.mp3&quot;)</code></pre>
+sound_rs.play_audio(<span class="tok-str">&quot;music.mp3&quot;</span>)</code></pre>
 <p><code>play_audio</code> blocks until the track ends and releases the GIL while it does, so
 other Python threads keep running. It opens the output device for that one call.</p>
 
 <h2 id="player">Play with controls</h2>
-<pre data-lang=""><code>import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
 
-with sound_rs.Player() as player:
-    player.play_file(&quot;music.flac&quot;)   # returns immediately
-    player.volume = 0.6
-    player.seek(30.0)                # jump to 0:30
+<span class="tok-key">with</span> sound_rs.Player() <span class="tok-key">as</span> player:
+    player.play_file(<span class="tok-str">&quot;music.flac&quot;</span>)   <span class="tok-com"># returns immediately</span>
+    player.volume = <span class="tok-num">0.6</span>
+    player.seek(<span class="tok-num">30.0</span>)                <span class="tok-com"># jump to 0:30</span>
     player.pause()
     player.resume()
-    player.wait()                    # block until it ends</code></pre>
+    player.wait()                    <span class="tok-com"># block until it ends</span></code></pre>
 <p>The player keeps the stream open, so starting the next track costs milliseconds instead of
 reopening the device. Details in <a href="player.html">The player</a>.</p>
 
 <h2 id="arrays">Play a NumPy array</h2>
-<pre data-lang=""><code>import numpy as np
-import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> numpy <span class="tok-key">as</span> np
+<span class="tok-key">import</span> sound_rs
 
-rate = 44100
-t = np.arange(rate * 2) / rate
-mono = (0.2 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
+rate = <span class="tok-num">44100</span>
+t = np.arange(rate * <span class="tok-num">2</span>) / rate
+mono = (<span class="tok-num">0.2</span> * np.sin(<span class="tok-num">2</span> * np.pi * <span class="tok-num">440</span> * t)).astype(np.float32)
 
-sound_rs.play_array(mono, rate)                       # 1D, mono
-sound_rs.play_array(np.stack([mono, mono]), rate)     # 2D, (channels, frames)</code></pre><div class="warn"><b>2D arrays are channels first</b>The shape is <code>(channels, frames)</code>, not <code>(frames, channels)</code>. Passing <code>(frames, 2)</code> silently plays the wrong thing — check the shape.</div>
+sound_rs.play_array(mono, rate)                       <span class="tok-com"># 1D, mono</span>
+sound_rs.play_array(np.stack([mono, mono]), rate)     <span class="tok-com"># 2D, (channels, frames)</span></code></pre><div class="warn"><b>2D arrays are channels first</b>The shape is <code>(channels, frames)</code>, not <code>(frames, channels)</code>. Passing <code>(frames, 2)</code> silently plays the wrong thing — check the shape.</div>
 <h2 id="inspect">Inspect a file</h2>
-<pre data-lang=""><code>sample_rate, channels, duration = sound_rs.get_audio_info(&quot;music.m4a&quot;)
-print(sample_rate, channels, duration)   # 44100 2 213.4</code></pre>
+<pre data-lang=""><code>sample_rate, channels, duration = sound_rs.get_audio_info(<span class="tok-str">&quot;music.m4a&quot;</span>)
+print(sample_rate, channels, duration)   <span class="tok-com"># 44100 2 213.4</span></code></pre>
 <p>This reads the container header — about 1 ms regardless of file length. It decodes one
 packet only for AAC, whose container does not record the channel count.</p>
 
 <h2 id="decode">Decode to NumPy</h2>
-<pre data-lang=""><code>import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
 
-audio, rate = sound_rs.load(&quot;music.flac&quot;)   # float32, (frames, channels)
+audio, rate = sound_rs.load(<span class="tok-str">&quot;music.flac&quot;</span>)   <span class="tok-com"># float32, (frames, channels)</span>
 print(audio.shape, rate)</code></pre><div class="warn"><b>This puts the whole file in RAM</b>A 10-minute stereo FLAC becomes 211 MB. For playback use <code>Player.play_file</code>, which streams and stays under a few megabytes.</div>
 <h2 id="batch">Decode many files</h2>
-<pre data-lang=""><code>import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
 
-clips = sound_rs.load_many([&quot;a.flac&quot;, &quot;b.flac&quot;, &quot;c.flac&quot;])   # all cores, GIL released
-for audio, rate in clips:
+clips = sound_rs.load_many([<span class="tok-str">&quot;a.flac&quot;</span>, <span class="tok-str">&quot;b.flac&quot;</span>, <span class="tok-str">&quot;c.flac&quot;</span>])   <span class="tok-com"># all cores, GIL released</span>
+<span class="tok-key">for</span> audio, rate <span class="tok-key">in</span> clips:
     print(audio.shape, rate)</code></pre>
 <h2 id="devices">Choose a device</h2>
-<pre data-lang=""><code>import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
 
-for index, name, is_default in sound_rs.list_devices():
-    print((&quot;*&quot; if is_default else &quot; &quot;), index, name)
+<span class="tok-key">for</span> index, name, is_default <span class="tok-key">in</span> sound_rs.list_devices():
+    print((<span class="tok-str">&quot;*&quot;</span> <span class="tok-key">if</span> is_default <span class="tok-key">else</span> <span class="tok-str">&quot; &quot;</span>), index, name)
 
-sound_rs.play_audio(&quot;music.mp3&quot;, device=&quot;MacBook Pro Speakers&quot;)</code></pre>
+sound_rs.play_audio(<span class="tok-str">&quot;music.mp3&quot;</span>, device=<span class="tok-str">&quot;MacBook Pro Speakers&quot;</span>)</code></pre>
 <p>Continue with <a href="player.html">The player</a>.</p>
 
 <div class="next"><a href="install.html">← Installation</a><a href="cli.html">Command line →</a></div>
@@ -108,7 +108,7 @@ sound_rs.play_audio(&quot;music.mp3&quot;, device=&quot;MacBook Pro Speakers&quo
   <aside class="toc"><h2>On this page</h2><a href="#play">Play a file</a><a href="#player">Play with controls</a><a href="#arrays">Play a NumPy array</a><a href="#inspect">Inspect a file</a><a href="#decode">Decode to NumPy</a><a href="#batch">Decode many files</a><a href="#devices">Choose a device</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.8.0 — MIT</span>
+  <span>sound_rs v0.8.1 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

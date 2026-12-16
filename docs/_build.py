@@ -35,6 +35,10 @@ CSS = r"""
   --line: rgba(237, 234, 228, 0.13);
   --line-strong: rgba(237, 234, 228, 0.25);
   --ember: #ff5a36;
+  --ember-soft: #ff8b6b;
+  --gold: #e6b95c;
+  --sage: #9fc4a7;
+  --sky: #84b8d6;
 
   --display: "Helvetica Neue", Helvetica, Arial, sans-serif;
   --body: Georgia, "Times New Roman", serif;
@@ -70,7 +74,7 @@ body {
 ::selection { background: var(--ember); color: var(--bg); }
 
 a { color: var(--fg); text-decoration: none; border-bottom: 1px solid var(--line-strong); }
-a:hover { border-color: var(--ember); }
+a:hover { border-color: var(--ember); color: var(--ember-soft); }
 a:focus-visible, button:focus-visible, input:focus-visible,
 summary:focus-visible, [tabindex]:focus-visible {
   outline: 2px solid var(--ember);
@@ -101,10 +105,11 @@ summary:focus-visible, [tabindex]:focus-visible {
   letter-spacing: -0.045em;
   border: 0;
 }
+.brand span { color: var(--ember); }
 .ver {
   font-family: var(--mono);
   font-size: 0.72rem;
-  color: var(--dim);
+  color: var(--gold);
   letter-spacing: 0;
 }
 .top nav { margin-left: auto; display: flex; align-items: baseline; gap: 1.1rem; }
@@ -118,7 +123,7 @@ summary:focus-visible, [tabindex]:focus-visible {
   padding: 0;
   cursor: pointer;
 }
-.top nav a:hover, .top nav button:hover { color: var(--fg); }
+.top nav a:hover, .top nav button:hover { color: var(--ember-soft); }
 kbd {
   font-family: var(--mono);
   font-size: 0.7rem;
@@ -167,6 +172,9 @@ kbd {
   margin: 1.4rem 0 0.5rem;
 }
 .side h2:first-child { margin-top: 0; }
+.side-body h2:nth-of-type(1) { color: var(--ember); }
+.side-body h2:nth-of-type(2) { color: var(--gold); }
+.side-body h2:nth-of-type(3) { color: var(--sage); }
 .side a {
   display: block;
   padding: 0.22rem 0 0.22rem 0.7rem;
@@ -198,12 +206,14 @@ h2 a, h3 a { border: 0; }
 .kicker {
   font-family: var(--mono);
   font-size: 0.72rem;
-  color: var(--dim);
+  color: var(--ember-soft);
   letter-spacing: 0.02em;
   margin-bottom: 0.9rem;
 }
 p { margin: 0 0 1.05rem; color: var(--text); }
 main strong { color: var(--fg); }
+main p a, main li a, main td a { color: var(--sky); border-bottom-color: rgba(132, 184, 214, 0.35); }
+main p a:hover, main li a:hover, main td a:hover { color: var(--ember-soft); border-bottom-color: var(--ember); }
 ul, ol { margin: 0 0 1.15rem; padding-left: 1.15rem; color: var(--text); }
 li { margin-bottom: 0.35rem; }
 li::marker { color: var(--dim); }
@@ -222,16 +232,17 @@ pre {
   position: relative;
   background: var(--bg-2);
   border: 1px solid var(--line);
+  border-left: 2px solid rgba(255, 90, 54, 0.55);
   padding: 1.1rem 1.15rem;
   overflow-x: auto;
   margin: 0 0 1.3rem;
   line-height: 1.5;
 }
 pre code { background: none; border: 0; padding: 0; font-size: 0.83rem; color: var(--text); }
-pre .tok-key { color: var(--fg); }
-pre .tok-str { color: #b9c6a6; }
+pre .tok-key { color: var(--ember-soft); }
+pre .tok-str { color: var(--sage); }
 pre .tok-com { color: var(--dim); font-style: italic; }
-pre .tok-num { color: var(--ember); }
+pre .tok-num { color: var(--gold); }
 .copy {
   position: absolute; top: 0.5rem; right: 0.5rem;
   font-family: var(--display); font-size: 0.68rem;
@@ -241,7 +252,7 @@ pre .tok-num { color: var(--ember); }
   cursor: pointer; opacity: 0;
 }
 pre:hover .copy, .copy:focus-visible { opacity: 1; }
-.copy:hover { color: var(--fg); border-color: var(--line-strong); }
+.copy:hover { color: var(--ember-soft); border-color: var(--ember); }
 
 /* callouts: a left rule that carries meaning, label in mono */
 .note, .warn {
@@ -250,6 +261,7 @@ pre:hover .copy, .copy:focus-visible { opacity: 1; }
   margin: 1.4rem 0;
   color: var(--text);
 }
+.note { border-left-color: var(--sage); }
 .warn { border-left-color: var(--ember); }
 .note b, .warn b {
   display: block;
@@ -257,6 +269,7 @@ pre:hover .copy, .copy:focus-visible { opacity: 1; }
   letter-spacing: 0.1em; text-transform: uppercase;
   color: var(--dim); margin-bottom: 0.25rem;
 }
+.note b { color: var(--sage); }
 .warn b { color: var(--ember); }
 
 @media (max-width: 44rem) {
@@ -283,18 +296,34 @@ td strong { color: var(--fg); }
   text-transform: uppercase; color: var(--dim); margin: 0 0 0.6rem;
 }
 .toc a { display: block; color: var(--dim); border: 0; padding: 0.18rem 0; letter-spacing: -0.01em; }
-.toc a:hover, .toc a.active { color: var(--fg); }
+.toc a:hover { color: var(--fg); }
+.toc a.active { color: var(--ember-soft); }
 
 /* ---------- index extras ---------- */
+
+.hl { color: var(--ember); }
+.formats { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0 0 1.9rem; }
+.formats span { font-family: var(--mono); font-size: 0.72rem; padding: 0.16rem 0.5rem; border: 1px solid var(--line-strong); color: var(--text); }
+.formats span:nth-child(4n + 1) { color: var(--ember-soft); border-color: rgba(255, 90, 54, 0.45); }
+.formats span:nth-child(4n + 2) { color: var(--gold); border-color: rgba(230, 185, 92, 0.45); }
+.formats span:nth-child(4n + 3) { color: var(--sage); border-color: rgba(159, 196, 167, 0.45); }
+.formats span:nth-child(4n) { color: var(--sky); border-color: rgba(132, 184, 214, 0.45); }
+.compare th:nth-child(2), .compare td:nth-child(2) { background: rgba(255, 90, 54, 0.07); padding-left: 0.55rem; }
+.compare th:nth-child(2) { color: var(--ember-soft); }
 
 .figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); margin: 1.75rem 0 2.25rem; }
 .figures div { background: var(--bg); padding: 0.9rem 1rem; }
 .figures span { display: block; font-family: var(--display); font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); margin-bottom: 0.25rem; }
 .figures b { font-family: var(--mono); font-weight: 400; font-size: 1.35rem; color: var(--fg); letter-spacing: -0.02em; }
+.figures div:nth-child(1) b { color: var(--ember); }
+.figures div:nth-child(2) b { color: var(--gold); }
+.figures div:nth-child(3) b { color: var(--sage); }
+.figures div:nth-child(4) b { color: var(--sky); }
 .figures i { display: block; font-style: normal; font-size: 0.82rem; color: var(--dim); }
 
 .next { display: flex; justify-content: space-between; gap: 1rem; border-top: 1px solid var(--line); margin-top: 3.5rem; padding-top: 1rem; font-family: var(--display); font-size: 0.85rem; }
 .next a { border: 0; }
+.next a:hover { color: var(--ember-soft); }
 
 /* ---------- search ---------- */
 
@@ -324,7 +353,7 @@ dialog.search a {
 }
 dialog.search a b { color: var(--fg); font-weight: 700; }
 dialog.search a span { display: block; font-size: 0.78rem; color: var(--dim); }
-dialog.search a:hover, dialog.search a.sel { background: var(--bg-2); }
+dialog.search a:hover, dialog.search a.sel { background: var(--bg-2); box-shadow: inset 2px 0 0 var(--ember); }
 .search-empty { padding: 0.9rem 1rem; color: var(--dim); font-family: var(--display); font-size: 0.85rem; }
 
 footer {
@@ -729,9 +758,59 @@ def toc_from(body):
     return [(anchor, title) for anchor, title in found]
 
 
+PY_WORDS = frozenset("""
+    import from with as for in if else elif return def class try except finally
+    raise None True False not and or is lambda while pass break continue async
+    await yield assert del global nonlocal
+""".split())
+SH_WORDS = frozenset("""
+    pip python python3 soundrs git cargo maturin gh curl sudo cd echo export unzip
+    rm mkdir apt dnf docker
+""".split())
+_TOKEN_RE = re.compile(
+    r'(?P<comment>#[^\n]*)'
+    r'|(?P<string>"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\')'
+    r'|(?P<number>\b\d+(?:\.\d+)?\b)'
+    r'|(?P<word>\b[A-Za-z_][A-Za-z0-9_]*\b)'
+)
+
+
+def highlight(text, lang):
+    """Small regex highlighter for the Python and bash snippets in the docs."""
+    words = {
+        "python": PY_WORDS,
+        "py": PY_WORDS,
+        "bash": SH_WORDS,
+        "sh": SH_WORDS,
+        "shell": SH_WORDS,
+    }.get((lang or "").lower())
+    if words is None:
+        return html.escape(text)
+    out = []
+    last = 0
+    for match in _TOKEN_RE.finditer(text):
+        out.append(html.escape(text[last:match.start()]))
+        token = match.group()
+        kind = match.lastgroup
+        if kind == "comment":
+            cls = "tok-com"
+        elif kind == "string":
+            cls = "tok-str"
+        elif kind == "number":
+            cls = "tok-num"
+        elif token in words:
+            cls = "tok-key"
+        else:
+            cls = None
+        out.append(f'<span class="{cls}">{html.escape(token)}</span>' if cls else html.escape(token))
+        last = match.end()
+    out.append(html.escape(text[last:]))
+    return "".join(out)
+
+
 def code(text, lang=""):
     text = text.strip("\n")
-    return f'<pre data-lang="{lang}"><code>{html.escape(text)}</code></pre>'
+    return f'<pre data-lang="{lang}"><code>{highlight(text, lang or "python")}</code></pre>'
 
 
 def note(title, text):
@@ -826,7 +905,7 @@ def render():
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
-  <a class="brand" href="index.html">sound_rs</a>
+  <a class="brand" href="index.html">sound<span>_rs</span></a>
   <span class="ver">v{VERSION}</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>

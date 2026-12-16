@@ -31,8 +31,8 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
-  <a class="brand" href="index.html">sound_rs</a>
-  <span class="ver">v0.8.0</span>
+  <a class="brand" href="index.html">sound<span>_rs</span></a>
+  <span class="ver">v0.8.1</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -57,15 +57,15 @@ float32 samples in the range −1.0 to 1.0.</p>
 </table>
 <div class="warn"><b>The two directions have opposite layouts</b><code>play_array</code> takes <code>(channels, frames)</code> because that is how a matrix of channels is usually built; <code>load</code> returns <code>(frames, channels)</code> so <code>audio[i]</code> is one frame and <code>audio[:, 0]</code> is the left channel. Round-tripping needs a transpose: <code>sound_rs.play_array(audio.T, rate)</code>.</div>
 <h2 id="play">Playing arrays</h2>
-<pre data-lang=""><code>import numpy as np
-import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> numpy <span class="tok-key">as</span> np
+<span class="tok-key">import</span> sound_rs
 
-rate = 48000
-seconds = 3
+rate = <span class="tok-num">48000</span>
+seconds = <span class="tok-num">3</span>
 t = np.arange(rate * seconds) / rate
 
-left = (0.2 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
-right = (0.2 * np.sin(2 * np.pi * 330 * t)).astype(np.float32)
+left = (<span class="tok-num">0.2</span> * np.sin(<span class="tok-num">2</span> * np.pi * <span class="tok-num">220</span> * t)).astype(np.float32)
+right = (<span class="tok-num">0.2</span> * np.sin(<span class="tok-num">2</span> * np.pi * <span class="tok-num">330</span> * t)).astype(np.float32)
 
 sound_rs.play_array(np.stack([left, right]), rate)</code></pre>
 <p>The array is converted to the device layout once, before playback starts: channel folding,
@@ -73,21 +73,21 @@ then one FFT resample if the rates differ. Playing a 48 kHz array on a 44.1 kHz 
 few milliseconds and sounds correct — a naive nearest-neighbour resampler would alias.</p>
 
 <h2 id="load">Decoding to arrays</h2>
-<pre data-lang=""><code>import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
 
-audio, rate = sound_rs.load(&quot;track.mp3&quot;)
-print(audio.shape, audio.dtype, rate)        # (9437184, 2) float32 44100
-print(audio[:, 0].max())                     # peak of the left channel</code></pre>
+audio, rate = sound_rs.load(<span class="tok-str">&quot;track.mp3&quot;</span>)
+print(audio.shape, audio.dtype, rate)        <span class="tok-com"># (9437184, 2) float32 44100</span>
+print(audio[:, <span class="tok-num">0</span>].max())                     <span class="tok-com"># peak of the left channel</span></code></pre>
 <p><code>load</code> returns the whole file. Ten minutes of stereo float32 is 211 MB, so for
 long files prefer streaming playback or decode one channel at a time from your own pipeline.</p>
 
 <h2 id="batch">Batch decoding</h2>
-<pre data-lang=""><code>import glob
-import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> glob
+<span class="tok-key">import</span> sound_rs
 
-paths = sorted(glob.glob(&quot;dataset/*.flac&quot;))
-clips = sound_rs.load_many(paths)             # uses every core
-print(len(clips), clips[0][0].shape)</code></pre><div class="note"><b>Threads</b><code>load_many(paths, threads=2)</code> limits the pool. The default is one worker per core. Ordering matches the input list, and the first failing file raises.</div>
+paths = sorted(glob.glob(<span class="tok-str">&quot;dataset/*.flac&quot;</span>))
+clips = sound_rs.load_many(paths)             <span class="tok-com"># uses every core</span>
+print(len(clips), clips[<span class="tok-num">0</span>][<span class="tok-num">0</span>].shape)</code></pre><div class="note"><b>Threads</b><code>load_many(paths, threads=2)</code> limits the pool. The default is one worker per core. Ordering matches the input list, and the first failing file raises.</div>
 <h2 id="pitfalls">Pitfalls</h2>
 <ul>
   <li><strong>float64 arrays are rejected.</strong> NumPy's <code>np.sin</code> returns
@@ -105,7 +105,7 @@ print(len(clips), clips[0][0].shape)</code></pre><div class="note"><b>Threads</b
   <aside class="toc"><h2>On this page</h2><a href="#shape">Shapes</a><a href="#play">Playing arrays</a><a href="#load">Decoding to arrays</a><a href="#batch">Batch decoding</a><a href="#pitfalls">Pitfalls</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.8.0 — MIT</span>
+  <span>sound_rs v0.8.1 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

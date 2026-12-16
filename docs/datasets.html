@@ -31,8 +31,8 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
-  <a class="brand" href="index.html">sound_rs</a>
-  <span class="ver">v0.8.0</span>
+  <a class="brand" href="index.html">sound<span>_rs</span></a>
+  <span class="ver">v0.8.1</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -49,43 +49,43 @@
 file, as fast as the machine allows. That is one call.</p>
 
 <h2 id="one-call">One call</h2>
-<pre data-lang=""><code>import glob
-import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> glob
+<span class="tok-key">import</span> sound_rs
 
-paths = sorted(glob.glob(&quot;dataset/**/*.flac&quot;, recursive=True))
-clips = sound_rs.load_many(paths, sample_rate=16000, mono=True)
+paths = sorted(glob.glob(<span class="tok-str">&quot;dataset/**/*.flac&quot;</span>, recursive=<span class="tok-key">True</span>))
+clips = sound_rs.load_many(paths, sample_rate=<span class="tok-num">16000</span>, mono=<span class="tok-key">True</span>)
 
-for audio, rate in clips[:3]:
-    print(audio.shape, rate)        # (frames, 1), 16000</code></pre>
+<span class="tok-key">for</span> audio, rate <span class="tok-key">in</span> clips[:<span class="tok-num">3</span>]:
+    print(audio.shape, rate)        <span class="tok-com"># (frames, 1), 16000</span></code></pre>
 <p><code>load_many</code> decodes in parallel with the GIL released. On two FLAC files the
 harness measures 168 ms against 301 ms for a <code>soundfile</code> loop; the gap grows with
 file count until the cores are saturated.</p>
 
 <h2 id="single">One file, converted</h2>
-<pre data-lang=""><code>import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
 
 audio, rate = sound_rs.load(
-    &quot;clip.m4a&quot;,
-    sample_rate=16000,   # resampled with an anti-aliasing filter
-    mono=True,           # channels averaged
+    <span class="tok-str">&quot;clip.m4a&quot;</span>,
+    sample_rate=<span class="tok-num">16000</span>,   <span class="tok-com"># resampled with an anti-aliasing filter</span>
+    mono=<span class="tok-key">True</span>,           <span class="tok-com"># channels averaged</span>
 )
-assert audio.dtype == &quot;float32&quot; and audio.ndim == 2</code></pre>
+<span class="tok-key">assert</span> audio.dtype == <span class="tok-str">&quot;float32&quot;</span> <span class="tok-key">and</span> audio.ndim == <span class="tok-num">2</span></code></pre>
 <p>The order is fixed: fold channels first, then resample. Resampling before folding would do
 the same work twice on stereo.</p>
 
 <h2 id="window">A window, not the whole file</h2>
-<pre data-lang=""><code># first 10 seconds at 16 kHz, without decoding the rest
-audio, rate = sound_rs.load(&quot;lecture.m4a&quot;, duration=10.0, sample_rate=16000)
+<pre data-lang=""><code><span class="tok-com"># first 10 seconds at 16 kHz, without decoding the rest</span>
+audio, rate = sound_rs.load(<span class="tok-str">&quot;lecture.m4a&quot;</span>, duration=<span class="tok-num">10.0</span>, sample_rate=<span class="tok-num">16000</span>)
 
-# 30 s starting at 5 minutes
-audio, rate = sound_rs.load(&quot;lecture.m4a&quot;, offset=300.0, duration=30.0)</code></pre><div class="note"><b>Windows come from the streaming reader</b><code>offset</code> uses packet timestamps and trims leading decoded frames. A bounded duration stops decoding after the requested window; seek accuracy and the work needed to reach it depend on the codec/container.</div>
+<span class="tok-com"># 30 s starting at 5 minutes</span>
+audio, rate = sound_rs.load(<span class="tok-str">&quot;lecture.m4a&quot;</span>, offset=<span class="tok-num">300.0</span>, duration=<span class="tok-num">30.0</span>)</code></pre><div class="note"><b>Windows come from the streaming reader</b><code>offset</code> uses packet timestamps and trims leading decoded frames. A bounded duration stops decoding after the requested window; seek accuracy and the work needed to reach it depend on the codec/container.</div>
 <h2 id="streaming">A file larger than memory</h2>
-<pre data-lang=""><code>import sound_rs
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
 
-with sound_rs.Decoder(&quot;lecture.m4a&quot;, block_frames=4800,
-                       sample_rate=16000, mono=True) as decoder:
-    for block in decoder:
-        feed(block)          # (4800, 1) float32, bounded memory</code></pre>
+<span class="tok-key">with</span> sound_rs.Decoder(<span class="tok-str">&quot;lecture.m4a&quot;</span>, block_frames=<span class="tok-num">4800</span>,
+                       sample_rate=<span class="tok-num">16000</span>, mono=<span class="tok-key">True</span>) <span class="tok-key">as</span> decoder:
+    <span class="tok-key">for</span> block <span class="tok-key">in</span> decoder:
+        feed(block)          <span class="tok-com"># (4800, 1) float32, bounded memory</span></code></pre>
 <p><code>Decoder</code> keeps one container reader and resampler alive and returns
 <code>(frames, channels)</code> blocks. <code>read(n)</code> asks for an explicit size;
 iteration uses <code>block_frames</code>. The final block is shorter, and EOF returns an
@@ -104,8 +104,8 @@ temporarily retain larger source and destination buffers together.</p>
 keeping 44.1 kHz stereo.</p>
 
 <h2 id="threads">Choosing the thread count</h2>
-<pre data-lang=""><code>clips = sound_rs.load_many(paths, threads=4)   # explicit
-clips = sound_rs.load_many(paths)              # one worker per core</code></pre>
+<pre data-lang=""><code>clips = sound_rs.load_many(paths, threads=<span class="tok-num">4</span>)   <span class="tok-com"># explicit</span>
+clips = sound_rs.load_many(paths)              <span class="tok-com"># one worker per core</span></code></pre>
 <p>Decoding is CPU-bound, so the ceiling is the core count. Feeding more threads than cores
 does not help; the benchmark's scaling scenario measures 1, 2, 4 and 8 workers.</p>
 
@@ -125,7 +125,7 @@ does not help; the benchmark's scaling scenario measures 1, 2, 4 and 8 workers.<
   <aside class="toc"><h2>On this page</h2><a href="#one-call">One call</a><a href="#single">One file, converted</a><a href="#window">A window, not the whole file</a><a href="#streaming">A file larger than memory</a><a href="#memory">Memory</a><a href="#threads">Choosing the thread count</a><a href="#not">When not to use this</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.8.0 — MIT</span>
+  <span>sound_rs v0.8.1 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

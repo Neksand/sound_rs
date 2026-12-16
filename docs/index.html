@@ -31,8 +31,8 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
-  <a class="brand" href="index.html">sound_rs</a>
-  <span class="ver">v0.8.0</span>
+  <a class="brand" href="index.html">sound<span>_rs</span></a>
+  <span class="ver">v0.8.1</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -44,11 +44,12 @@
   <main id="main">
 
 <p class="kicker">Python · Rust · macOS / Windows / Linux</p>
-<h1>Audio for Python, without ffmpeg.</h1>
+<h1>Audio for Python, without <span class="hl">ffmpeg</span>.</h1>
 <p class="lead">sound_rs plays, streams, decodes, records and writes the audio formats people
 actually have — MP3, FLAC, WAV, OGG/Vorbis, M4A/AAC/ALAC, Opus in Ogg/WebM, AIFF and CAF —
 from a single wheel. The decoders are compiled in: no ffmpeg binary, no PortAudio install,
 no libsndfile. Linux wheels bundle the ALSA runtime, and array APIs need NumPy.</p>
+<p class="formats"><span>MP3</span><span>FLAC</span><span>WAV</span><span>OGG</span><span>M4A/AAC</span><span>Opus</span><span>AIFF</span><span>CAF</span></p>
 
 <div class="figures">
   <div><span>First sound</span><b>10 ms</b><i>on a 10-minute FLAC</i></div>
@@ -60,15 +61,15 @@ no libsndfile. Linux wheels bundle the ALSA runtime, and array APIs need NumPy.<
 guarantees. The <a href="benchmarks.html">benchmark page</a> has the method, the full
 tables and the rows where sound_rs loses.</p>
 
-<pre data-lang="bash"><code>pip install sound_rs</code></pre><pre data-lang=""><code>import sound_rs
+<pre data-lang="bash"><code><span class="tok-key">pip</span> install sound_rs</code></pre><pre data-lang=""><code><span class="tok-key">import</span> sound_rs
 
-with sound_rs.Player() as player:
-    player.play_file(&quot;music.flac&quot;)   # streams from disk, returns immediately
-    player.seek(42.0)
+<span class="tok-key">with</span> sound_rs.Player() <span class="tok-key">as</span> player:
+    player.play_file(<span class="tok-str">&quot;music.flac&quot;</span>)   <span class="tok-com"># streams from disk, returns immediately</span>
+    player.seek(<span class="tok-num">42.0</span>)
     print(player.position, player.duration)
     player.wait()</code></pre>
 <h2 id="why">Why not just soundfile + sounddevice or pydub?</h2>
-<table>
+<table class="compare">
   <tr><th></th><th>sound_rs</th><th>soundfile + sounddevice</th><th>pydub</th></tr>
   <tr><td>External runtime</td><td>none — decoders in the wheel</td><td>libsndfile + PortAudio</td><td>ffmpeg on PATH</td></tr>
   <tr><td>Formats</td><td>WAV, MP3, FLAC, OGG, M4A/AAC/ALAC, Opus, AIFF, CAF</td><td>WAV, FLAC, MP3, OGG; no AAC</td><td>whatever ffmpeg reads</td></tr>
@@ -121,7 +122,7 @@ alternatives.</p>
   <aside class="toc"><h2>On this page</h2><a href="#why">Why not just soundfile + sounddevice or pydub?</a><a href="#what-it-does">What it does</a><a href="#what-it-does-not">What it does not do</a><a href="#next">Where to go next</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.8.0 — MIT</span>
+  <span>sound_rs v0.8.1 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>
