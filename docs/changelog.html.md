@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.2
+
+- Updated `serde_json` from 1.0.154 to 1.0.157 for the December 2026 RustSec advisories (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659). No public API or behavior changes.
+
 ## 0.8.1
 
 - Rewritten README / PyPI page: quickstart, comparison with soundfile+sounddevice, pydub and playsound, current 2026-11-12 benchmark headline with the rows where sound_rs loses, and migration links.

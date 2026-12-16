@@ -25,8 +25,9 @@ Works with Python 3.10+ (one stable-ABI wheel per platform).
 **Documentation:** [neksand.github.io/sound_rs](https://neksand.github.io/sound_rs/) — guides,
 API reference, CLI, benchmark methodology and [migration recipes](https://neksand.github.io/sound_rs/migration.html).
 
-**Latest release:** [0.8.1](https://github.com/Neksand/sound_rs/releases/tag/v0.8.1) — documentation and
-metadata refresh (no runtime changes). [0.8.0](https://github.com/Neksand/sound_rs/releases/tag/v0.8.0) added
+**Latest release:** [0.8.2](https://github.com/Neksand/sound_rs/releases/tag/v0.8.2) — updates `serde_json` to 1.0.157
+for the December 2026 RustSec advisories (no API changes), on top of the
+[0.8.1](https://github.com/Neksand/sound_rs/releases/tag/v0.8.1) documentation refresh. [0.8.0](https://github.com/Neksand/sound_rs/releases/tag/v0.8.0) added
 Opus in Ogg and WebM on pure-Rust Symphonia 0.6, on top of `probe()`, the streaming `Decoder`, MCP and the `soundrs` CLI.
 For coding agents: [llms.txt](https://neksand.github.io/sound_rs/llms.txt) and [AGENTS.md](https://github.com/Neksand/sound_rs/blob/master/AGENTS.md).
 

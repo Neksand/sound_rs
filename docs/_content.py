@@ -1280,6 +1280,13 @@ page(
     """
 <p class="kicker">12 · Reference</p>
 <h1>Changelog</h1>
+<h2 id="v082">0.8.2</h2>
+<p class="kicker">Dependency security update</p>
+<ul>
+  <li>Updated <code>serde_json</code> from 1.0.154 to 1.0.157 for the December 2026
+      RustSec advisories (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659).
+      No public API or behavior changes.</li>
+</ul>
 <h2 id="v081">0.8.1</h2>
 <p class="kicker">Documentation and metadata</p>
 <ul>
