@@ -1,148 +1,86 @@
-# sound_rs launch kit — 2026-12-17
+# sound_rs launch kit — status 0.9.4 (2026-12-17)
 
-Practical companion to [GROWTH_RESEARCH_2026-12-17.md](GROWTH_RESEARCH_2026-12-17.md).
-Nothing here has been pushed, tagged, published or posted: the repository gate
-requires the maintainer's explicit approval after reviewing this report and the diff.
+Companion to [GROWTH_RESEARCH_2026-12-17.md](GROWTH_RESEARCH_2026-12-17.md) and
+[LAUNCH_ARTICLE_2026-12-17.md](LAUNCH_ARTICLE_2026-12-17.md).
 
-Ground rules: no bought stars/downloads, no upvote rings, no fabricated users, no
-standalone showcase posts in communities that ban them (r/Python), and honest limits
-in every post (WAV-only output, no mixing/effects or compressed export, benchmark
-date/hardware, device caveats).
+## Current status (already shipped)
 
----
+- PyPI **0.9.4** (6 wheels + sdist) and GitHub releases `v0.8.1` … `v0.9.4`.
+- CI green on Linux / Windows / macOS, Python 3.10–3.14; docs site and `llms.txt` live.
+- README/PyPI page rewritten, comparison table, current benchmarks with losing rows,
+  color accents + syntax highlighting on docs, social card `docs/assets/card.png`.
+- Community files: `CONTRIBUTING.md`, `SECURITY.md`, issue/PR templates.
+- Features shipped since 0.8.0:
+  - frame-first editing & levels (`trim`, `join`, `gain` dB, `fade`, `normalize`, `peak`, `rms`);
+  - `soundrs edit` CLI and MCP `edit_audio` tool (seconds/dB/linear options, JSON summary, no NumPy);
+  - streaming `WavWriter` and `Recorder.record_to(..., streaming=True)` (bounded memory,
+    temp-file finalize/rename);
+  - edge fixes: offset at/past end, zero-frame WAV round-trip, `join(ndarray)` guard,
+    `load_many` path hint, MCP `audio_info` with codec/bit-depth/frames;
+  - f64 `peak`/`rms`, contiguous NumPy memcpy path, in-place unary edits, Rayon pool reuse.
+- **Awesome-list PR opened:** https://github.com/faroit/awesome-python-scientific-audio/pull/102
+  (Read-Write entry, package count 68 → 69).
+- GitHub description/topics/homepage updated (`audio-editing`, `mcp`, `recording` topics).
 
-## 0. What is already changed locally (ready to commit)
-
-| File | Why |
-|---|---|
-| `README.md` | conversion-focused PyPI/GitHub page: hero, quickstart, comparison, 2026-11-12 benchmark headline with losses, migration CTA, star CTA |
-| `pyproject.toml` | searchable description, keywords, classifiers, changelog URL |
-| `docs/_content.py` | updated landing figures + comparison, retitled migration page, current benchmark table, FAQ fixes + high-intent questions |
-| `docs/_build.py` | OG/Twitter cards, JSON-LD, favicon, theme-color, llms.txt copy |
-| `docs/assets/card.png` | 1200×630 social/README card |
-| `docs/assets/favicon.svg` | docs favicon |
-| `docs/reports/GROWTH_RESEARCH_2026-12-17.md` | research report |
-| `docs/reports/LAUNCH_KIT_2026-12-17.md` | this playbook |
-| `CONTRIBUTING.md`, `SECURITY.md` | contribution + vulnerability reporting paths |
-| `.github/ISSUE_TEMPLATE/*`, `.github/PULL_REQUEST_TEMPLATE.md` | issue/PR hygiene |
-| `examples/demo.py` | runnable no-audio-device demo (`python examples/demo.py`) |
-| generated `docs/*.html`, `*.md`, `llms.txt`, `search.json`, `sitemap.xml` | rebuilt and checked with `docs/check_site.py` and `docs/check_api.py` |
-
-Checks already run locally: `docs/_build.py`, `check_api.py`, `check_site.py`,
-`tests/smoke.py`, `python -m unittest discover -s tests -p 'test_*.py'` (58 tests),
-`examples/demo.py`. Full cargo/clippy/audit and real-device tests were not rerun for
-these docs-only changes; CI will cover the headless matrix.
-
----
-
-## 1. Ship it (needs maintainer approval)
-
-PyPI renders the README and `pyproject.toml` metadata only when a new version is
-uploaded, so plan a metadata refresh release (e.g. `0.8.1`) or fold this into the
-next feature release.
-
-```bash
-# review
-git diff --stat
-python3 docs/_build.py
-python docs/check_api.py && python docs/check_site.py
-
-# commit + push
-git add -A
-git commit -m "docs: conversion-focused README, refreshed site, community files, growth research"
-git push origin master
-```
-
-Update the GitHub repository metadata (stale "~9 ms" description, PyPI homepage,
-topics capped at 20 so swap two, optional Discussions):
-
-```bash
-gh repo edit Neksand/sound_rs \
-  --description "Fast Rust audio for Python: play, stream, decode, record and write MP3, FLAC, WAV, M4A and Opus without ffmpeg. One wheel, typed, CLI + MCP." \
-  --homepage "https://neksand.github.io/sound_rs/" \
-  --remove-topic cpal --remove-topic maturin \
-  --add-topic recording --add-topic mcp
-```
-
-Manual, no API: **Settings → General → Social preview → upload `docs/assets/card.png`**
-(also update the repo Website field if the homepage change is not enough).
-
-Metadata-only PyPI refresh:
-
-```bash
-# bump Cargo.toml version 0.8.0 -> 0.8.1, rebuild docs so the header version matches
-python3 docs/_build.py
-git add -A && git commit -m "0.8.1: README, docs and metadata refresh"
-git tag -a v0.8.1 -m "0.8.1 — README and docs refresh"
-git push origin master v0.8.1
-gh release create v0.8.1 --title "0.8.1 — docs, metadata and launch polish" --generate-notes
-```
-
-The existing `release.yml` builds all wheels/sdist and publishes to PyPI on the tag.
+Remaining before posting:
+1. Upload `docs/assets/card.png` in GitHub **Settings → General → Social preview** (manual UI).
+2. Read/proofread [LAUNCH_ARTICLE_2026-12-17.md](LAUNCH_ARTICLE_2026-12-17.md), publish on
+   dev.to / personal blog, and submit to PyCoder's Weekly (https://pycoders.com/submissions)
+   and Python Weekly (https://www.pythonweekly.com/).
+3. Post Show HN + Reddit/r/rust/Lobsters yourself from your accounts (below), and stay
+   available 4–6 hours to reply. Agents cannot post to HN/Reddit for you.
+4. No bought stars/downloads, no upvote rings, disclose authorship, keep limits visible
+   (WAV-only, no mixing/effects/FFT/compressed export, benchmark one machine/date,
+   hardware device tests are not proven by headless CI).
 
 ---
 
-## 2. Launch sequence (one coordinated week, not drive-by posting)
+## Launch sequence (one coordinated week)
 
-### Day 0 — prerequisites
-- Release is live on PyPI and `pip install sound_rs` shows the new page.
-- `python examples/demo.py` works after a fresh install.
-- GitHub social preview and description are updated.
-- Maintainer is available to reply to comments for 4–6 hours on launch day.
+### Day 1 — article + newsletters
+- Publish the technical article (draft ready) linking the repo, docs, benchmark report and
+  `docs/reports/0.9.0-report.md` / `0.9.1-report.md` / `0.9.2-report.md` / `0.9.3-report.md`.
+- Submit to PyCoder's Weekly and Python Weekly.
+- Wait for maintainer response on awesome-list PR #102 (adjust wording if requested).
 
-### Day 1 — awesome list + newsletters (low risk, compounding)
-1. **awesome-python-scientific-audio PR** (one link per PR, entry format below).
-   Section: `Read-Write` (also plausible: `Realtime applications`; pick one).
-2. **PyCoder's Weekly** submission (https://pycoders.com/submissions) and
-   **Python Weekly** (https://www.pythonweekly.com/), plus any newsletter that
-   accepts tool links.
-3. **Technical article** (dev.to / personal blog) with the build + benchmark story;
-   link the repo, docs and the full benchmark report.
-
-### Day 2 or 3 — Show HN (Tue–Thu morning US time is the usual heuristic)
-- Submit the **GitHub repo URL**, not the PyPI page or a landing page.
-- Post the first comment immediately; stay and answer everything.
-- Do not ask anyone to upvote or comment (HN rule).
-- If it does not get traction, do not repost immediately; try a regular
-  technical submission or a different angle later.
+### Day 2 or 3 — Show HN (Tue–Thu morning US time heuristic)
+- Submit the **GitHub repo URL**.
+- Post the first comment immediately; answer every comment; **never ask for upvotes**.
+- If it does not get traction, don't repost immediately; try a technical blog submission later.
 
 ### Day 4–5 — Reddit / Lobsters
-- **r/Python:** post only in the monthly **Showcase Thread** (rule #1 removes
-  standalone showcases). Disclose authorship; keep it short and human.
-- **r/rust:** self-post about the PyO3/Symphonia/rubato/ring-buffer architecture;
-  check current rules and be transparent that it is your project.
-- **Lobsters:** link the repo/article with tags `python`, `rust`, `audio`.
+- **r/Python:** only in the monthly **Showcase Thread** (rule #1 removes standalone
+  showcases). Short human text, disclose you maintain it.
+- **r/rust:** architecture self-post; check current rules, be transparent about ownership.
+- **Lobsters:** link repo or article; tags `python`, `rust`, `audio`, `show` (or without `show` for article).
 
-### Week 2–4 — follow-through
-- Reply to every issue/comment; fix the first real friction point and mention it.
-- Submit the **conda-forge** feedstock PR (P2; needs a conda-forge-ready recipe
-  that builds from sdist with Rust + ALSA on each platform — not a one-liner).
-- Revisit `awesome-python` only once adoption evidence exists (their CONTRIBUTING
-  caps entries at 3 obvious + 2 challengers per use case and weighs PyPI downloads;
-  a 3-star project is likely rejected today).
-- Do not re-announce every patch; post again only for a real headline feature.
+### Week 2–4
+- Reply to every issue/comment; fix first real friction point and mention it.
+- Consider conda-forge feedstock PR (needs sdist recipe with Rust + ALSA on each platform).
+- Defer `awesome-python` until adoption evidence exists (capped 3+2 per use case, weighs
+  PyPI downloads). Don't re-announce patches without a new capability/story.
 
 ---
 
-## 3. Copy bank
+## Copy bank (current)
 
 ### GitHub description / one-liner
-> Fast Rust audio for Python: play, stream, decode, record and write MP3, FLAC, WAV,
+> Fast Rust audio for Python: play, stream, decode, record, edit and write MP3, FLAC, WAV,
 > M4A and Opus without ffmpeg. One wheel, typed, CLI + MCP.
 
 Short pitch:
-> Audio for Python, without ffmpeg. One wheel for playback, streaming decode,
+> Audio for Python, without ffmpeg. One wheel for playback, streaming decode, editing,
 > recording and WAV output.
 
 ### Show HN
-**Title:** `Show HN: sound_rs – play and stream audio in Python without ffmpeg`
+**Title:** `Show HN: sound_rs – play, edit and record audio in Python without ffmpeg`
 
 **First comment:**
-> Hi HN — I built sound_rs because every "play an MP3 in Python" path I tried ended
-> in either an abandoned package or an ffmpeg/PortAudio install. It is a Rust/PyO3
-> audio library that compiles MP3, FLAC, OGG, AAC/ALAC, Opus, AIFF, CAF and WAV
-> decoders into one wheel, with streaming playback (bounded ring buffer, seek/pause),
-> NumPy decode with resampling, microphone recording and WAV writing.
+> Hi HN — I built sound_rs after one too many "play an MP3 in Python" paths ended in an
+> abandoned package or an ffmpeg/PortAudio install. It is a Rust/PyO3 library that compiles
+> MP3, FLAC, WAV, OGG, AAC/ALAC, Opus, AIFF and CAF decoders into one wheel, with streaming
+> playback (bounded ring, seek/pause), NumPy decode with resampling, microphone recording,
+> frame-first editing/levels, incremental WAV output, a CLI and an MCP server.
 >
 > `pip install sound_rs` then:
 > ```python
@@ -151,81 +89,72 @@ Short pitch:
 > with sound_rs.Player() as p:
 >     p.play_file("long.flac"); p.seek(42.0); p.wait()
 > ```
-> In my local benchmarks (Apple M5 Pro, Python 3.14, method in the repo) first sound
-> on a 10-minute FLAC is 10 ms / 39 MB RSS vs 475 ms / 252 MB for
-> soundfile+sounddevice, and FLAC decode is 260 ms vs 458 ms. It loses on WAV decode
-> (120 vs 113 ms miniaudio) and MP3 decode (311 vs 266 ms soundfile) — the report has
-> all the rows. Frame-first editing covers trim/join/gain in dB/fade/normalize and
-> peak/RMS levels; it still does not do multitrack mixing/effects or MP3/FLAC export
-> (WAV output only).
+> No-device CLI edit also works: `soundrs edit in.mp3 out.wav --start 5 --end 20 --fade-in 0.3 --fade-out 1 --gain -3 --normalize 0.9 --json`.
 >
-> Code, docs and the full benchmark report: https://github.com/Neksand/sound_rs
-> Happy to hear what is missing or wrong — especially device quirks on
-> Windows/Linux.
+> Benchmarks (Apple M5 Pro, Python 3.14, method in repo): first sound on a 10-minute FLAC
+> 10 ms / 39 MB RSS vs 475 ms / 252 MB for soundfile+sounddevice; FLAC decode 260 ms vs
+> 458 ms. It loses on WAV decode (120 vs 113 ms miniaudio) and MP3 decode (311 vs 266 ms
+> soundfile) — the report has every row. It does not do multitrack mixing, effects or
+> MP3/FLAC export (WAV output only).
+>
+> Code + docs + benchmark report: https://github.com/Neksand/sound_rs
+> Feedback welcome, especially device quirks on Windows/Linux.
 
 ### r/Python monthly showcase thread
-> **sound_rs — play, stream, decode, record and write audio without ffmpeg**
+> **sound_rs — play, stream, edit, record and write audio without ffmpeg**
 >
-> I maintain a Rust-backed Python audio library. The decoders (MP3, FLAC, OGG,
-> AAC/ALAC, Opus, AIFF, CAF, WAV) are compiled into the wheel, so there is no ffmpeg
-> or PortAudio step: `pip install sound_rs`, then `sound_rs.play_audio("song.mp3")`.
-> It also has a persistent `Player` with seek/pause/volume, NumPy `load` with
-> resampling, a streaming `Decoder`, microphone recording, WAV writing, a CLI and an
-> MCP server, plus frame-first editing (trim, join, gain in dB, fade, normalize,
-> peak/RMS levels). Python 3.10+ wheels for Linux/macOS/Windows, typed.
+> I maintain a Rust-backed Python audio library. Decoders (MP3, FLAC, OGG, AAC/ALAC, Opus,
+> AIFF, CAF, WAV) are compiled into the wheel, so there is no ffmpeg or PortAudio step:
+> `pip install sound_rs`, then `sound_rs.play_audio("song.mp3")`. It also has a persistent
+> `Player` (seek/pause/volume), NumPy `load` with resampling, a streaming `Decoder`,
+> microphone recording, frame-first editing/levels (`trim`, `join`, `gain` in dB, `fade`,
+> `normalize`, `peak`, `rms`), incremental `WavWriter`, a `soundrs` CLI (`edit`, `convert`,
+> `info --json`) and an MCP server (`audio_info`, `convert`, `edit_audio`) for agents.
+> Python 3.10+ wheels for Linux/macOS/Windows, typed.
 >
-> Not for multitrack mixing, effects or MP3 export — WAV output only — but it
-> covers playback, datasets, recording, writing and single-clip editing in one
-> dependency. Docs:
-> https://neksand.github.io/sound_rs/ · repo:
-> https://github.com/Neksand/sound_rs (MIT). Feedback welcome.
+> Not for multitrack mixing, effects or MP3 export — WAV output only — but it covers
+> playback, datasets, recording, editing and writing in one dependency. Docs:
+> https://neksand.github.io/sound_rs/ · repo: https://github.com/Neksand/sound_rs (MIT).
 
 ### r/rust self-post
-**Title:** `sound_rs: audio playback, decoding, recording and WAV writing for Python via PyO3`
+**Title:** `sound_rs: audio playback, editing, recording and streaming WAV output for Python via PyO3`
 
-> A short write-up of the architecture behind a Python audio library I maintain:
-> Symphonia 0.6 + symphonia-opus for decoding in pure Rust, rubato for streaming
-> resampling, cpal for output/input, an rtrb bounded ring fed by a decoder thread
-> so playback doesn't retain the whole file, PyO3 abi3 wheels, fuzz/property tests
-> on the parsers. Interesting bits were gapless MP3/AAC trimming, the ring
-> underrun/stall handling, and keeping the audio callback allocation-free. It also
-> exposes a CLI and a stdio MCP server. Repo: https://github.com/Neksand/sound_rs
-> (MIT). Feedback on the Rust internals is very welcome.
+> Architecture notes for a Python audio library I maintain: Symphonia 0.6 + symphonia-opus
+> decoders, rubato streaming resampler, cpal output/input, an rtrb bounded ring fed by a
+> decoder thread so playback doesn't retain the whole file, allocation-free audio callbacks,
+> PyO3 abi3 wheels and cargo-audit-clean dependency updates. Newer pieces: frame-first
+> editing on the decoded buffer, an incremental WAV writer that finalizes headers on close,
+> and a temp-file streaming recorder (capture collector encodes directly to disk, renames on
+> success). Fuzz/property tests cover parsers and ring/collector paths. Repo:
+> https://github.com/Neksand/sound_rs (MIT). Feedback on internals welcome.
 
 ### Lobsters
 **Title:** `sound_rs – audio for Python without ffmpeg`
 **Tags:** `python`, `rust`, `audio`, `show`
 
-### Newsletter blurb (100 words)
-> sound_rs is a Rust-backed Python audio library with the decoders compiled into the
-> wheel: play and stream MP3, FLAC, WAV, OGG, M4A/AAC, ALAC and Opus without ffmpeg
-> or PortAudio, decode to NumPy with resampling, record from a microphone, and write
-> WAV. It ships a persistent seekable `Player`, a bounded-memory streaming `Decoder`,
-> parallel `load_many`, typed stubs, wheels for Linux/macOS/Windows on Python
-> 3.10–3.14, a `soundrs` CLI and an MCP server. Docs:
+### Newsletter blurb (~110 words)
+> sound_rs is a Rust-backed Python audio library with decoders compiled into the wheel: play
+> and stream MP3, FLAC, WAV, OGG, M4A/AAC, ALAC and Opus without ffmpeg or PortAudio; decode
+> to NumPy with resampling; record from a microphone (streaming to disk with bounded memory);
+> edit with trim/join/gain/fade/normalize and peak/RMS levels; and write WAV one-shot or
+> incrementally with `WavWriter`. It ships a persistent seekable `Player`, a bounded-memory
+> `Decoder`, parallel `load_many`, typed stubs, wheels for Linux/macOS/Windows on Python
+> 3.10–3.14, a `soundrs` CLI and an MCP server for agents. Docs:
 > https://neksand.github.io/sound_rs/
 
-### awesome-python-scientific-audio PR entry (Read-Write)
+### awesome-python-scientific-audio — already submitted
+PR https://github.com/faroit/awesome-python-scientific-audio/pull/102 with entry:
 ```markdown
-* [sound_rs](https://github.com/Neksand/sound_rs) [:octocat:](https://github.com/Neksand/sound_rs) [:package:](https://pypi.org/project/sound-rs/) - Play, stream, decode, record and write audio with compiled-in decoders and no ffmpeg.
+* [sound_rs](https://github.com/Neksand/sound_rs) [:octocat:](https://github.com/Neksand/sound_rs) [:package:](https://pypi.org/project/sound-rs/) - Play, stream, edit, record and write audio with compiled-in decoders and no ffmpeg.
 ```
-PR note: one link, MIT, Python 3.10+, wheels on Linux/macOS/Windows; description
-matches the list's format (no "Python" mention).
 
 ---
 
-## 4. Post-launch metrics (check day 7 and day 30)
+## Post-launch metrics
 
-| Metric | Baseline (2026-12-17) | Source |
-|---|---|---|
-| GitHub stars | 3 | GitHub API |
-| Views / clones (14 d) | 3 / 34 | GitHub traffic API (auth token needed) |
-| PyPI downloads, 30 d (with mirrors) | 3,347 | pypistats recent |
-| PyPI downloads, mirror-free | small; see `/overall?mirrors=false` | pypistats API |
-| External issues / PRs | 0 | GitHub |
-| Awesome/newsletter/blog mentions | 0 | manual |
-
-Useful calls:
+Baseline before launch (2026-12-17, after 0.9.4): 3 stars, 0 forks, 0 issues; last
+14-day repository views 4 / 3 unique; PyPI was 3,347 downloads/30 days on the Dec 17
+snapshot. Check day 7 and day 30:
 
 ```bash
 gh api repos/Neksand/sound_rs --jq '{stars:.stargazers_count,forks:.forks_count,issues:.open_issues_count}'
@@ -236,19 +165,15 @@ curl -s https://pypistats.org/api/packages/sound-rs/recent
 curl -s "https://pypistats.org/api/packages/sound-rs/overall?mirrors=false"
 ```
 
-Realistic 30-day goals: 15–50 new stars if a launch lands, 1–5 external
-issues/PRs, 5k–15k downloads/month, one external listing. A front-page HN hit can
-add 100+ stars in a day but is high-variance; track it, don't promise it.
+Realistic 30-day goals: 15–50 new stars if a launch lands, 1–5 external issues/PRs,
+5k–15k downloads/month, one external listing. A front-page HN hit can add 100+ stars in a
+day but is high-variance; track it, don't promise it.
 
----
-
-## 5. Guardrails
+## Guardrails
 
 - Never buy stars/downloads or join vote-exchange rings.
-- Do not post standalone showcases in r/Python; use the monthly/daily thread.
+- No standalone showcases in r/Python; use the monthly/daily thread.
 - Always disclose that you maintain the project.
-- Keep the limitations visible: no mixing/effects or compressed export, WAV-only
-  output, device testing is local/headless in CI, benchmark numbers are one
-  machine/date.
-- One launch per story: a new post needs a real new capability or a genuinely new
-  technical write-up, not a reworded announcement.
+- Keep limitations visible: WAV-only output, no mixing/effects/FFT/compressed export,
+  benchmark numbers are one machine/date, hardware device behavior is not proven by headless CI.
+- One launch per story: a new post needs a real new capability or a new technical write-up.
