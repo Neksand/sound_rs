@@ -18,10 +18,18 @@ Companion to [GROWTH_RESEARCH_2026-12-17.md](GROWTH_RESEARCH_2026-12-17.md) and
   - edge fixes: offset at/past end, zero-frame WAV round-trip, `join(ndarray)` guard,
     `load_many` path hint, MCP `audio_info` with codec/bit-depth/frames;
   - f64 `peak`/`rms`, contiguous NumPy memcpy path, in-place unary edits, Rayon pool reuse.
-- **Awesome-list PR opened:** https://github.com/faroit/awesome-python-scientific-audio/pull/102
-  (Read-Write entry, package count 68 → 69).
+- **Awesome-list PRs opened:**
+  - https://github.com/faroit/awesome-python-scientific-audio/pull/102 (Read-Write, count 68 → 69)
+  - https://github.com/andreimatveyeu/awesome-python-audio/pull/7 (Audio Processing & I/O; CSV + regenerated README)
+  - https://github.com/rp-libs/awesome-rust-python/pull/5 (new Audio & Multimedia category)
+  - https://github.com/kfrncs/awesome-rust-audio/pull/7 (Standalone)
+  - `rust-unofficial/awesome-rust#3231` was closed: its bot requires 50+ GitHub stars or 2,000+
+    crates.io downloads; revisit after adoption grows (sound_rs is on PyPI, not crates.io).
 - **conda-forge staged-recipes PR opened:** https://github.com/conda-forge/staged-recipes/pull/36184
-  (v1 recipe, source copied to `packaging/conda-forge/recipe.yaml`).
+  (v1 recipe, source copied to `packaging/conda-forge/recipe.yaml`). Linter passes clean; Linux
+  and macOS builds passed on the first run. The Windows test failure (`soundrs --version`) was
+  fixed by declaring `build.python.entry_points` (`soundrs`/`sound-rs = sound_rs:cli`) for
+  conda-native launchers; rebuild is running.
 - **macOS hardware smoke passed (0.9.4, one machine):**
   [HARDWARE_SMOKE_2026-12-17.md](HARDWARE_SMOKE_2026-12-17.md) — real playback
   (Player/pause/seek/queue/feed), 100-cycle soak (0.0 MB RSS growth, 0 underruns) and
