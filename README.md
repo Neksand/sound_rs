@@ -1,6 +1,7 @@
 # 🎵 sound_rs
 
 [![PyPI](https://img.shields.io/pypi/v/sound_rs)](https://pypi.org/project/sound-rs/)
+[![crates.io](https://img.shields.io/crates/v/sound_rs)](https://crates.io/crates/sound_rs)
 [![Downloads](https://img.shields.io/pypi/dm/sound_rs)](https://pypi.org/project/sound-rs/)
 [![Python](https://img.shields.io/pypi/pyversions/sound_rs)](https://pypi.org/project/sound-rs/)
 [![CI](https://img.shields.io/github/actions/workflow/status/Neksand/sound_rs/ci.yml?branch=master)](https://github.com/Neksand/sound_rs/actions/workflows/ci.yml)
