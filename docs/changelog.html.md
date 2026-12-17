@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.3
+
+- New `sound_rs.WavWriter(path, sample_rate, channels, subtype="pcm16")`: writes a placeholder header, appends complete 1D/2D float32 chunks with one small encode buffer, validates shape/finite samples/RIFF limits before writing, and rewrites the final RIFF/data sizes (plus padding) on `close()` or context exit. Exposes `path`, `sample_rate`, `channels`, `subtype`, `frames`, `closed`; writes after close are `usage`, file failures are `io`; `close()` is idempotent and drop does a best-effort finalize.
+
+- `Recorder.record_to(path, seconds, subtype="pcm16", streaming=True)`: the capture collector encodes chunks to a temporary WAV in the destination directory with bounded memory and trims to the exact requested frame budget. On success the temp is finalized and renamed into place; on overflow/device/write errors the temp is removed and an existing destination is left untouched. Destination/subtype/RIFF size are validated before the microphone opens; the 0…3600 seconds limit still applies.
+
+- Writer internals share one header builder; `WavStream` works over any `Write + Seek`. Tests compare chunked output byte-for-byte with `write_bytes` for all subtypes/channel counts, and inject failing writers to cover header/append/finalize I/O errors and the missing-temp rename path.
+
+- Docs and tests cover streaming writing and recording; the 230 M sample in-memory limit stays for `record()`/`stop()`/`record_to(streaming=False)`, while streaming is bounded by the classic RIFF WAV size limit. Tests: 122 Rust, 83 Python. Details: [0.9.3 report](https://github.com/Neksand/sound_rs/blob/master/docs/reports/0.9.3-report.md).
+
 ## 0.9.2
 
 - `soundrs edit IN OUT.wav` decodes any supported input, applies trim (`--start`/`--end` seconds), gain (`--gain` dB), linear fades (`--fade-in`/`--fade-out` seconds) and normalize (`--normalize` linear peak) in that fixed order, then writes WAV; `--json` prints one summary line with frames, duration, peak, RMS and bytes.

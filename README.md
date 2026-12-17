@@ -25,11 +25,11 @@ Works with Python 3.10+ (one stable-ABI wheel per platform).
 **Documentation:** [neksand.github.io/sound_rs](https://neksand.github.io/sound_rs/) — guides,
 API reference, CLI, benchmark methodology and [migration recipes](https://neksand.github.io/sound_rs/migration.html).
 
-**Latest release:** [0.9.2](https://github.com/Neksand/sound_rs/releases/tag/v0.9.2) — editing from
-the CLI and MCP: `soundrs edit` and the `edit_audio` MCP tool trim, gain, fade and normalize
-any supported input without writing Python or installing NumPy. [0.9.1](https://github.com/Neksand/sound_rs/releases/tag/v0.9.1)
-fixed edge cases (offset at/past end, zero-frame WAV, `join`/`load_many` guards, richer MCP
-metadata) and improved precision and speed; [0.9.0](https://github.com/Neksand/sound_rs/releases/tag/v0.9.0)
+**Latest release:** [0.9.3](https://github.com/Neksand/sound_rs/releases/tag/v0.9.3) — streaming WAV
+writing and incremental recording: new `WavWriter` appends chunks with bounded memory, and
+`Recorder.record_to(..., streaming=True)` encodes a take to a temp file during capture and
+renames it only on success. [0.9.2](https://github.com/Neksand/sound_rs/releases/tag/v0.9.2)
+added `soundrs edit` and the `edit_audio` MCP tool; [0.9.0](https://github.com/Neksand/sound_rs/releases/tag/v0.9.0)
 added frame-first `trim`, `join`, `gain`, `fade`, `normalize`, `peak` and `rms`.
 For coding agents: [llms.txt](https://neksand.github.io/sound_rs/llms.txt) and [AGENTS.md](https://github.com/Neksand/sound_rs/blob/master/AGENTS.md).
 
@@ -166,10 +166,14 @@ python bench/run.py --compare --no-audio   # device-free subset
 - **Parallel decode:** `load_many(paths, sample_rate=, mono=, on_error="skip")` uses every
   core, releases the GIL and can leave `None` for corrupt files
 - **Recording:** `Recorder()` captures from the microphone; `record_to(path, seconds)`
-  saves a take in one call. A bounded callback ring feeds a collector thread; overflow
-  and device faults raise an error instead of returning an incomplete successful take
+  saves a take in one call, and `record_to(..., streaming=True)` encodes chunks to a
+  temporary WAV during capture (bounded memory) and renames it only on success. A bounded
+  callback ring feeds a collector thread; overflow and device faults raise an error
+  instead of returning an incomplete successful take
 - **Writing:** `write(path, audio, rate, subtype=)` saves WAV as PCM16, PCM24 or float32;
-  `write_bytes` returns the same WAV without touching disk. Encoding releases the GIL
+  `write_bytes` returns the same WAV without touching disk; `WavWriter(path, rate,
+  channels, subtype)` appends chunks with bounded memory and finalizes the header on
+  `close()`/context exit. Encoding releases the GIL
 - **Editing and levels:** `trim`, `join`, `gain(db)`, `fade`, `normalize`, `peak`, `rms` —
   frame counts, new arrays (inputs never mutated), 1D/2D shape preserved, non-finite input
   rejected with `sound_rs.SoundRsError(code="usage")`
@@ -270,7 +274,16 @@ raw = sound_rs.write_bytes(audio, rate)            # complete WAV as bytes
 ```
 
 Arrays use `(frames, channels)` — the layout `load` returns — so a load/write round-trip
-needs no transpose.
+needs no transpose. For long output, stream chunks with `WavWriter`:
+
+```python
+with sound_rs.WavWriter("long.wav", 48000, 2, "pcm24") as writer:
+    for block in blocks:                 # (frames, 2) float32
+        writer.write(block)
+```
+
+`Recorder.record_to("take.wav", 300.0, subtype="pcm24", streaming=True)` uses the same
+bounded-memory writer while recording and only replaces the destination after success.
 
 ### Queue and live input
 
@@ -359,8 +372,8 @@ sounddevice, soundfile, pydub and playsound live in the docs.
 | ✅ 9 | Writing files | `write`, `Recorder.record_to`, PCM16/PCM24/float32 WAV |
 | ✅ 10 | Opus and metadata | Opus in Ogg/WebM, `probe()`, continuous fed resampling |
 | ✅ 11 | Editing and levels | Frame-first `trim`, `join`, `gain`, `fade`, `normalize`, `peak`, `rms` with explicit semantics and tests |
+| ✅ 12 | Streaming WAV writing | `WavWriter` chunked append/finalize and `Recorder.record_to(streaming=True)` with temp-file rename and bounded memory |
 | Under investigation | Hot-swap on disconnect | Requires device-backed recovery and cancellation tests on each OS |
-| Planned | Incremental disk recording | Bounded memory and correct WAV finalization on errors/cancel |
 | Planned | Mixing and effects | Multitrack mix, effects chain and compressed export; out of scope for now |
 | Under investigation | FFT/STFT, filters and synthesis | Independent numerical references and documented axes/latency |
 

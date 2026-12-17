@@ -7,10 +7,12 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample, StreamConfig};
 use pyo3::prelude::*;
+use std::io::{Seek, Write};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::writer::{Subtype, WavStream, WriteError};
 use crate::{error_with, into_array};
 
 // Preserve the published 230 M sample limit (920 MB of float32 payload).
@@ -18,7 +20,22 @@ const MAX_CAPTURE_SAMPLES: usize = 230_000_000;
 // Usually one second of input, capped at 4 MiB even for unusual device formats.
 const MAX_RING_SAMPLES: usize = 1_048_576;
 
-type Collector = std::thread::JoinHandle<Result<Vec<f32>, CaptureError>>;
+#[derive(Debug)]
+enum CollectError {
+    Capture(CaptureError),
+    Write(WriteError),
+}
+
+impl CollectError {
+    fn into_pyerr(self) -> PyErr {
+        match self {
+            Self::Capture(error) => error.into_pyerr(),
+            Self::Write(error) => error_with(error.code(), error.to_string()),
+        }
+    }
+}
+
+type Collector = std::thread::JoinHandle<Result<Vec<f32>, CollectError>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -157,6 +174,68 @@ fn collect(
     }
 }
 
+/// Drains the capture ring into an incremental WAV stream. Memory stays bounded
+/// by the ring plus a small scratch buffer; extra frames beyond `limit_samples`
+/// are discarded, matching `record()`'s exact frame budget.
+fn collect_to_stream<W: Write + Seek>(
+    mut consumer: rtrb::Consumer<f32>,
+    status: Arc<CaptureStatus>,
+    mut stream: WavStream<W>,
+    limit_samples: Option<usize>,
+) -> Result<Vec<f32>, CollectError> {
+    let mut written = 0usize;
+    let mut scratch: Vec<f32> = Vec::new();
+    loop {
+        if let Some(error) = status.failure() {
+            return Err(CollectError::Capture(error));
+        }
+        let finished = consumer.is_abandoned();
+        let available = consumer.slots();
+        if available == 0 {
+            if finished {
+                if let Some(error) = status.failure() {
+                    return Err(CollectError::Capture(error));
+                }
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+            continue;
+        }
+        let Ok(chunk) = consumer.read_chunk(available) else {
+            return Err(CollectError::Capture(CaptureError::Worker));
+        };
+        let (first, second) = chunk.as_slices();
+        scratch.clear();
+        scratch.extend_from_slice(first);
+        scratch.extend_from_slice(second);
+        chunk.commit_all();
+        let mut slice = scratch.as_slice();
+        if let Some(limit) = limit_samples {
+            let remaining = limit.saturating_sub(written);
+            if remaining == 0 {
+                continue;
+            }
+            if slice.len() > remaining {
+                slice = &slice[..remaining];
+            }
+        }
+        if !slice.is_empty() {
+            if let Err(error) = stream.append(slice) {
+                // Stop the timed wait promptly; the worker's exact error still
+                // comes back through join().
+                status.fail(CaptureError::Worker);
+                return Err(CollectError::Write(error));
+            }
+            written += slice.len();
+        }
+    }
+    if let Err(error) = stream.finalize() {
+        status.fail(CaptureError::Worker);
+        return Err(CollectError::Write(error));
+    }
+    Ok(Vec::new())
+}
+
 /// Input device, opened once and kept open by the recorder.
 pub struct Input {
     device: cpal::Device,
@@ -280,7 +359,7 @@ impl Recorder {
         // Preserve an exception raised inside the with block; otherwise expose
         // a recording fault instead of silently discarding it on context exit.
         if ty.is_none() {
-            result.map(|_| ()).map_err(CaptureError::into_pyerr)
+            result.map(|_| ()).map_err(CollectError::into_pyerr)
         } else {
             Ok(())
         }
@@ -331,7 +410,9 @@ impl Recorder {
         let limit = MAX_CAPTURE_SAMPLES - MAX_CAPTURE_SAMPLES % channels;
         let collector = std::thread::Builder::new()
             .name("sound-rs-capture".to_string())
-            .spawn(move || collect(consumer, collector_status, limit))
+            .spawn(move || {
+                collect(consumer, collector_status, limit).map_err(CollectError::Capture)
+            })
             .map_err(|e| {
                 error_with(
                     "unsupported",
@@ -352,7 +433,7 @@ impl Recorder {
 
     /// Stops capturing and returns `(array, sample_rate)`.
     pub(crate) fn stop<'py>(&mut self, py: Python<'py>) -> PyResult<(Bound<'py, PyAny>, u32)> {
-        let samples = self.finish_capture(py).map_err(CaptureError::into_pyerr)?;
+        let samples = self.finish_capture(py).map_err(CollectError::into_pyerr)?;
         let input = match &self.input {
             Some(input) => input,
             None => return Err(error_with("device", "Recorder is closed".to_string())),
@@ -366,19 +447,25 @@ impl Recorder {
     }
 
     /// Records for `seconds` and writes the take to a WAV file.
-    /// `subtype` is `pcm16`, `pcm24` or `float32`.
-    #[pyo3(signature = (path, seconds, subtype="pcm16"))]
+    /// `subtype` is `pcm16`, `pcm24` or `float32`. With `streaming=True`, chunks
+    /// are encoded to a temporary file during capture (bounded memory) and
+    /// renamed into place only after a successful, finalized take.
+    #[pyo3(signature = (path, seconds, subtype="pcm16", streaming=false))]
     pub(crate) fn record_to(
         &mut self,
         py: Python<'_>,
         path: std::path::PathBuf,
         seconds: f64,
         subtype: &str,
+        streaming: bool,
     ) -> PyResult<()> {
         let path = crate::path_string(path)?;
         // Validate the destination before opening the microphone: a bad
         // extension or subtype must not cost the caller a full take.
-        crate::wav_subtype(&path, subtype)?;
+        let format = crate::wav_subtype(&path, subtype)?;
+        if streaming {
+            return self.record_to_stream(py, &path, seconds, format);
+        }
         let (audio, rate) = self.record(py, seconds)?;
         crate::write_array(&path, &audio, rate, subtype)
     }
@@ -431,8 +518,153 @@ impl Recorder {
     }
 }
 
+fn temp_wav_path(path: &str) -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    format!(
+        "{path}.{}.{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+fn replace_file(temp: &str, path: &str) -> Result<(), String> {
+    match std::fs::rename(temp, path) {
+        Ok(()) => Ok(()),
+        // Windows rename cannot replace an existing destination; fall back to
+        // remove-then-rename there. Unix errors never remove the destination.
+        Err(first) if cfg!(windows) && std::path::Path::new(path).exists() => {
+            std::fs::remove_file(path)
+                .map_err(|e| format!("Cannot replace '{path}': {first}; remove failed: {e}"))?;
+            std::fs::rename(temp, path)
+                .map_err(|e| format!("Cannot rename '{temp}' to '{path}': {e}"))
+        }
+        Err(first) => Err(format!("Cannot rename '{temp}' to '{path}': {first}")),
+    }
+}
+
 impl Recorder {
-    fn finish_capture(&mut self, py: Python<'_>) -> Result<Vec<f32>, CaptureError> {
+    fn record_to_stream(
+        &mut self,
+        py: Python<'_>,
+        path: &str,
+        seconds: f64,
+        subtype: Subtype,
+    ) -> PyResult<()> {
+        if self.stream.is_some() {
+            return Err(error_with(
+                "usage",
+                "Recorder is already recording".to_string(),
+            ));
+        }
+        if !seconds.is_finite() {
+            return Err(error_with(
+                "usage",
+                "record_to() needs a finite number of seconds".to_string(),
+            ));
+        }
+        if !(0.0..=3600.0).contains(&seconds) {
+            return Err(error_with(
+                "usage",
+                "record_to() accepts 0 to 3600 seconds".to_string(),
+            ));
+        }
+        let input = self
+            .input
+            .as_ref()
+            .ok_or_else(|| error_with("device", "Recorder is closed".to_string()))?;
+        let rate = input.rate;
+        let channels = input.channels;
+        let frames = (seconds * rate as f64).round() as usize;
+        let limit_samples = frames
+            .checked_mul(channels as usize)
+            .ok_or_else(|| CaptureError::Limit.into_pyerr())?;
+        crate::writer::validate_size(limit_samples, channels, rate, subtype)
+            .map_err(|message| error_with("usage", message))?;
+
+        let temp = temp_wav_path(path);
+        let file = std::fs::File::create(&temp)
+            .map_err(|e| error_with("io", format!("Cannot create '{temp}': {e}")))?;
+        let inner = std::io::BufWriter::with_capacity(64 * 1024, file);
+        let stream = match WavStream::new(inner, channels, rate, subtype) {
+            Ok(stream) => stream,
+            Err(error) => {
+                let _ = std::fs::remove_file(&temp);
+                return Err(error_with(error.code(), error.to_string()));
+            }
+        };
+
+        let ring_channels = channels as usize;
+        let capacity = (rate as usize)
+            .saturating_mul(ring_channels)
+            .min(MAX_RING_SAMPLES);
+        let capacity = capacity - capacity % ring_channels;
+        let (producer, consumer) = rtrb::RingBuffer::new(capacity);
+        let status = Arc::new(CaptureStatus::default());
+        let capture = Capture {
+            producer,
+            status: status.clone(),
+        };
+        let stream_handle = match input.build(capture) {
+            Ok(stream) => stream,
+            Err(message) => {
+                let _ = std::fs::remove_file(&temp);
+                return Err(error_with("device", message));
+            }
+        };
+        let collector_status = status.clone();
+        let collector_limit = Some(limit_samples);
+        let collector = match std::thread::Builder::new()
+            .name("sound-rs-capture".to_string())
+            .spawn(move || collect_to_stream(consumer, collector_status, stream, collector_limit))
+        {
+            Ok(collector) => collector,
+            Err(error) => {
+                let _ = std::fs::remove_file(&temp);
+                return Err(error_with(
+                    "unsupported",
+                    format!("Cannot start recording collector: {error}"),
+                ));
+            }
+        };
+        if let Err(error) = stream_handle.play() {
+            drop(stream_handle);
+            let _ = py.detach(move || collector.join());
+            let _ = std::fs::remove_file(&temp);
+            return Err(error_with("device", format!("Capture failed: {error}")));
+        }
+        self.capture = status.clone();
+        self.stream = Some(stream_handle);
+        self.collector = Some(collector);
+        self.expected_frames = None;
+
+        let wait = Duration::from_secs_f64(seconds);
+        py.detach(move || {
+            let start = Instant::now();
+            while status.failure().is_none() {
+                let remaining = wait.saturating_sub(start.elapsed());
+                if remaining.is_zero() {
+                    break;
+                }
+                std::thread::sleep(remaining.min(Duration::from_millis(5)));
+            }
+        });
+        let result = self.finish_capture(py);
+        match result {
+            Ok(_) => match replace_file(&temp, path) {
+                Ok(()) => Ok(()),
+                Err(message) => {
+                    let _ = std::fs::remove_file(&temp);
+                    Err(error_with("io", message))
+                }
+            },
+            Err(error) => {
+                let _ = std::fs::remove_file(&temp);
+                Err(error.into_pyerr())
+            }
+        }
+    }
+
+    fn finish_capture(&mut self, py: Python<'_>) -> Result<Vec<f32>, CollectError> {
         let frames = self.expected_frames.take();
         // CPAL streams stay on their owning thread. Dropping the stream releases
         // the ring producer; the collector then drains every final sample.
@@ -440,7 +672,7 @@ impl Recorder {
         let mut samples = match self.collector.take() {
             Some(collector) => py
                 .detach(move || collector.join())
-                .unwrap_or(Err(CaptureError::Worker))?,
+                .unwrap_or(Err(CollectError::Capture(CaptureError::Worker)))?,
             None => Vec::new(),
         };
         if let (Some(frames), Some(input)) = (frames, &self.input) {
@@ -621,7 +853,7 @@ mod tests {
         let worker_finished = finished.clone();
         let worker_status = status.clone();
         let worker = std::thread::spawn(move || {
-            let result = collect(consumer, worker_status, 8);
+            let result = collect(consumer, worker_status, 8).map_err(CollectError::Capture);
             worker_finished.store(true, Ordering::Release);
             result
         });
@@ -644,5 +876,80 @@ mod tests {
             MAX_CAPTURE_SAMPLES * std::mem::size_of::<f32>(),
             920_000_000
         );
+    }
+
+    #[test]
+    fn collect_to_stream_finalizes_exact_limit_frames() {
+        let directory =
+            std::env::temp_dir().join(format!("sound_rs_stream_capture_{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("capture.wav");
+        let file = std::fs::File::create(&path).unwrap();
+        let stream =
+            WavStream::new(std::io::BufWriter::new(file), 1, 8_000, Subtype::Pcm16).unwrap();
+        let (mut capture, consumer, status) = capture(8);
+        let worker =
+            std::thread::spawn(move || collect_to_stream(consumer, status, stream, Some(4)));
+        capture.push(&[0.25f32, 0.5, 0.75, 1.0, 0.9, 0.9]);
+        drop(capture);
+        assert!(worker.join().unwrap().unwrap().is_empty());
+        let bytes = std::fs::read(&path).unwrap();
+        let audio = crate::audio::decode_bytes(&bytes).unwrap();
+        assert_eq!((audio.channels, audio.sample_rate), (1, 8_000));
+        assert_eq!(audio.samples.len(), 4);
+        assert!((audio.samples[0] - 0.25).abs() < 1e-4);
+        assert!((audio.samples[3] - 1.0).abs() < 1e-4);
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn collect_to_stream_propagates_capture_and_write_errors() {
+        {
+            let (capture, consumer, status) = capture(8);
+            let mut cursor = std::io::Cursor::new(Vec::new());
+            let stream = WavStream::new(&mut cursor, 1, 8_000, Subtype::Pcm16).unwrap();
+            status.fail(CaptureError::Device);
+            drop(capture);
+            assert!(matches!(
+                collect_to_stream(consumer, status, stream, None),
+                Err(CollectError::Capture(CaptureError::Device))
+            ));
+        }
+        {
+            let (mut capture, consumer, status) = capture(8);
+            capture.push(&[f32::NAN]);
+            drop(capture);
+            let mut cursor = std::io::Cursor::new(Vec::new());
+            let stream = WavStream::new(&mut cursor, 1, 8_000, Subtype::Pcm16).unwrap();
+            assert!(matches!(
+                collect_to_stream(consumer, status, stream, None),
+                Err(CollectError::Write(WriteError::Usage(_)))
+            ));
+        }
+    }
+
+    #[test]
+    fn temp_wav_paths_are_unique_and_replace_renames() {
+        let first = temp_wav_path("out.wav");
+        let second = temp_wav_path("out.wav");
+        assert_ne!(first, second);
+        assert!(first.ends_with(".tmp"));
+
+        let directory =
+            std::env::temp_dir().join(format!("sound_rs_replace_{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let destination = directory.join("dest.wav");
+        let temp = directory.join("temp.wav");
+        std::fs::write(&destination, b"old").unwrap();
+        std::fs::write(&temp, b"new").unwrap();
+        replace_file(temp.to_str().unwrap(), destination.to_str().unwrap()).unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"new");
+        assert!(replace_file(
+            directory.join("missing.tmp").to_str().unwrap(),
+            destination.to_str().unwrap()
+        )
+        .is_err());
+        assert_eq!(std::fs::read(&destination).unwrap(), b"new");
+        std::fs::remove_dir_all(&directory).ok();
     }
 }

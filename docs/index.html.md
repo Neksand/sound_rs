@@ -41,9 +41,9 @@ If you need multitrack mixing, effects or MP3/FLAC export, pydub with ffmpeg is 
 
 - **Decoding to arrays** for analysis, one file at a time or in parallel, with optional resampling and mono conversion.
 
-- **Recording** from an input device to float32 arrays or straight to WAV.
+- **Recording** from an input device to float32 arrays or straight to WAV; `record_to(..., streaming=True)` streams a take to disk with bounded memory.
 
-- **Writing** WAV in PCM16, PCM24 or float32; save a recorded take in one call.
+- **Writing** WAV in PCM16, PCM24 or float32; save a recorded take in one call or append chunks with `WavWriter`.
 
 - **Editing and levels** on float32 arrays: `trim`, `join`, `gain` (dB), `fade`, `normalize`, `peak` and `rms` — frame counts, new arrays, finite-input validation.
 

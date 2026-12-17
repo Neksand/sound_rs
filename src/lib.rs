@@ -217,6 +217,132 @@ fn write_bytes<'py>(
     Ok(PyBytes::new(py, &bytes))
 }
 
+fn write_error(err: writer::WriteError) -> PyErr {
+    error_with(err.code(), err.to_string())
+}
+
+/// Incremental WAV writer over a file. Holds only a small encode buffer, so
+/// memory does not grow with the number of frames written.
+#[pyclass]
+pub(crate) struct WavWriter {
+    stream: Option<writer::WavStream<std::io::BufWriter<std::fs::File>>>,
+    path: String,
+    sample_rate: u32,
+    channels: u16,
+    subtype: writer::Subtype,
+    frames: u64,
+}
+
+#[pymethods]
+impl WavWriter {
+    /// Opens `path` (must end in .wav) and writes a placeholder header.
+    #[new]
+    #[pyo3(signature = (path, sample_rate, channels, subtype="pcm16"))]
+    fn new(path: PathBuf, sample_rate: u32, channels: u16, subtype: &str) -> PyResult<Self> {
+        let path = path_string(path)?;
+        let format = wav_subtype(&path, subtype)?;
+        writer::validate_stream(channels, sample_rate, format)
+            .map_err(|message| error_with("usage", message))?;
+        let file = std::fs::File::create(&path)
+            .map_err(|e| error_with("io", format!("Cannot create '{path}': {e}")))?;
+        let inner = std::io::BufWriter::with_capacity(64 * 1024, file);
+        let stream =
+            writer::WavStream::new(inner, channels, sample_rate, format).map_err(write_error)?;
+        Ok(Self {
+            stream: Some(stream),
+            path,
+            sample_rate,
+            channels,
+            subtype: format,
+            frames: 0,
+        })
+    }
+
+    /// Appends a 1D mono (when `channels == 1`) or 2D `(frames, channels)`
+    /// float32 array. Validates shape, samples and RIFF size before writing.
+    fn write(&mut self, py: Python<'_>, audio: Bound<'_, PyAny>) -> PyResult<()> {
+        let input = numpy_frames_info(&audio)?;
+        if input.channels != self.channels {
+            return Err(error_with(
+                "usage",
+                format!(
+                    "WavWriter expects {} channels, got {}",
+                    self.channels, input.channels
+                ),
+            ));
+        }
+        let stream = self
+            .stream
+            .as_mut()
+            .ok_or_else(|| error_with("usage", "WavWriter is closed".to_string()))?;
+        py.detach(|| stream.append(&input.samples))
+            .map_err(write_error)?;
+        self.frames = stream.frames();
+        Ok(())
+    }
+
+    /// Flushes data and rewrites the final RIFF header sizes. Idempotent.
+    fn close(&mut self, py: Python<'_>) -> PyResult<()> {
+        if let Some(mut stream) = self.stream.take() {
+            py.detach(move || stream.finalize()).map_err(write_error)?;
+        }
+        Ok(())
+    }
+
+    #[getter]
+    fn path(&self) -> &str {
+        &self.path
+    }
+
+    #[getter]
+    fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    #[getter]
+    fn channels(&self) -> u16 {
+        self.channels
+    }
+
+    #[getter]
+    fn subtype(&self) -> &'static str {
+        self.subtype.name()
+    }
+
+    #[getter]
+    fn frames(&self) -> u64 {
+        self.frames
+    }
+
+    #[getter]
+    fn closed(&self) -> bool {
+        self.stream.is_none()
+    }
+
+    fn __enter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    fn __exit__(
+        &mut self,
+        py: Python<'_>,
+        _ty: Bound<'_, PyAny>,
+        _value: Bound<'_, PyAny>,
+        _traceback: Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        self.close(py)
+    }
+}
+
+impl Drop for WavWriter {
+    fn drop(&mut self) {
+        // Best-effort finalization if the caller forgot close()/a with block.
+        if let Some(mut stream) = self.stream.take() {
+            let _ = stream.finalize();
+        }
+    }
+}
+
 fn edit_error(message: String) -> PyErr {
     let code = if message.starts_with("Cannot allocate") {
         "unsupported"
@@ -742,6 +868,7 @@ fn list_input_devices() -> PyResult<Vec<(usize, String, bool)>> {
 #[pymodule(gil_used = true)]
 fn sound_rs(_py: Python<'_>, m: Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Player>()?;
+    m.add_class::<WavWriter>()?;
     m.add_class::<decoder::Decoder>()?;
     m.add_class::<recorder::Recorder>()?;
     m.add("SoundRsError", _py.get_type::<SoundRsError>())?;
@@ -750,6 +877,7 @@ fn sound_rs(_py: Python<'_>, m: Bound<'_, PyModule>) -> PyResult<()> {
         "__all__",
         vec![
             "Player",
+            "WavWriter",
             "SoundRsError",
             "get_audio_info",
             "probe",

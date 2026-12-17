@@ -3,6 +3,8 @@
 //! WAV only, on purpose: the container is a header plus the samples, so it
 //! needs no encoder crate. FLAC and the rest stay out until something asks.
 
+use std::io::{Seek, SeekFrom, Write};
+
 /// Sample format written into the WAV `fmt ` chunk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Subtype {
@@ -94,6 +96,24 @@ struct WavLayout {
     padding: u32,
 }
 
+fn wav_header(layout: &WavLayout, channels: u16, rate: u32, subtype: Subtype) -> Vec<u8> {
+    let mut header = Vec::with_capacity(44);
+    header.extend_from_slice(b"RIFF");
+    header.extend_from_slice(&layout.riff_len.to_le_bytes());
+    header.extend_from_slice(b"WAVE");
+    header.extend_from_slice(b"fmt ");
+    header.extend_from_slice(&16u32.to_le_bytes());
+    header.extend_from_slice(&subtype.format_tag().to_le_bytes());
+    header.extend_from_slice(&channels.to_le_bytes());
+    header.extend_from_slice(&rate.to_le_bytes());
+    header.extend_from_slice(&layout.byte_rate.to_le_bytes());
+    header.extend_from_slice(&layout.block_align.to_le_bytes());
+    header.extend_from_slice(&subtype.bits().to_le_bytes());
+    header.extend_from_slice(b"data");
+    header.extend_from_slice(&layout.data_len.to_le_bytes());
+    header
+}
+
 // Keep header arithmetic independent of sample storage so size limits can be
 // checked before allocating, including files near RIFF's 4 GiB boundary.
 fn wav_layout(
@@ -153,21 +173,7 @@ pub(crate) fn wav_bytes(
     let mut out = Vec::new();
     out.try_reserve_exact(capacity)
         .map_err(|e| format!("Cannot allocate WAV buffer: {e}"))?;
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&layout.riff_len.to_le_bytes());
-    out.extend_from_slice(b"WAVE");
-
-    out.extend_from_slice(b"fmt ");
-    out.extend_from_slice(&16u32.to_le_bytes());
-    out.extend_from_slice(&subtype.format_tag().to_le_bytes());
-    out.extend_from_slice(&channels.to_le_bytes());
-    out.extend_from_slice(&rate.to_le_bytes());
-    out.extend_from_slice(&layout.byte_rate.to_le_bytes());
-    out.extend_from_slice(&layout.block_align.to_le_bytes());
-    out.extend_from_slice(&subtype.bits().to_le_bytes());
-
-    out.extend_from_slice(b"data");
-    out.extend_from_slice(&layout.data_len.to_le_bytes());
+    out.extend_from_slice(&wav_header(&layout, channels, rate, subtype));
     for sample in samples {
         encode(*sample, subtype, &mut out);
     }
@@ -176,6 +182,151 @@ pub(crate) fn wav_bytes(
         out.push(0);
     }
     Ok(out)
+}
+
+/// Validates stream header parameters without touching a file.
+pub(crate) fn validate_stream(channels: u16, rate: u32, subtype: Subtype) -> Result<(), String> {
+    wav_layout(0, channels, rate, subtype).map(|_| ())
+}
+
+/// Validates that `samples` interleaved samples fit the classic RIFF header.
+pub(crate) fn validate_size(
+    samples: usize,
+    channels: u16,
+    rate: u32,
+    subtype: Subtype,
+) -> Result<(), String> {
+    wav_layout(samples, channels, rate, subtype).map(|_| ())
+}
+
+/// Incremental WAV encoder over any seekable writer. The header starts with
+/// zero sizes and is rewritten by `finalize`; only a small encode buffer is
+/// held in memory, independent of the number of frames written.
+pub(crate) struct WavStream<W: Write + Seek> {
+    inner: W,
+    channels: u16,
+    rate: u32,
+    subtype: Subtype,
+    samples_written: u64,
+    finalized: bool,
+}
+
+impl<W: Write + Seek> WavStream<W> {
+    pub(crate) fn new(
+        mut inner: W,
+        channels: u16,
+        rate: u32,
+        subtype: Subtype,
+    ) -> Result<Self, WriteError> {
+        let layout = wav_layout(0, channels, rate, subtype).map_err(WriteError::Usage)?;
+        let header = wav_header(&layout, channels, rate, subtype);
+        inner
+            .write_all(&header)
+            .map_err(|e| WriteError::Io(format!("Cannot write WAV header: {e}")))?;
+        inner
+            .flush()
+            .map_err(|e| WriteError::Io(format!("Cannot flush WAV header: {e}")))?;
+        Ok(Self {
+            inner,
+            channels,
+            rate,
+            subtype,
+            samples_written: 0,
+            finalized: false,
+        })
+    }
+
+    pub(crate) fn frames(&self) -> u64 {
+        self.samples_written / self.channels.max(1) as u64
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_finalized(&self) -> bool {
+        self.finalized
+    }
+
+    /// Appends complete interleaved frames. Validates all samples and the RIFF
+    /// size limit before writing anything.
+    pub(crate) fn append(&mut self, samples: &[f32]) -> Result<(), WriteError> {
+        if self.finalized {
+            return Err(WriteError::Usage("WAV writer is closed".to_string()));
+        }
+        let channels = self.channels as usize;
+        if !samples.len().is_multiple_of(channels) {
+            return Err(WriteError::Usage(
+                "Audio must contain a whole number of interleaved frames".to_string(),
+            ));
+        }
+        if samples.is_empty() {
+            return Ok(());
+        }
+        if samples.iter().any(|sample| !sample.is_finite()) {
+            return Err(WriteError::Usage(
+                "Audio samples must be finite (no NaN or infinity)".to_string(),
+            ));
+        }
+        let new_samples = self
+            .samples_written
+            .checked_add(samples.len() as u64)
+            .ok_or_else(|| {
+                WriteError::Usage("Audio exceeds WAV's 32-bit RIFF size limit".to_string())
+            })?;
+        let sample_count = usize::try_from(new_samples).map_err(|_| {
+            WriteError::Usage("Audio exceeds WAV's 32-bit RIFF size limit".to_string())
+        })?;
+        wav_layout(sample_count, self.channels, self.rate, self.subtype)
+            .map_err(WriteError::Usage)?;
+
+        let mut buffer = Vec::with_capacity(64 * 1024);
+        for sample in samples {
+            encode(*sample, self.subtype, &mut buffer);
+            if buffer.len() >= 64 * 1024 {
+                self.inner
+                    .write_all(&buffer)
+                    .map_err(|e| WriteError::Io(format!("Cannot write WAV data: {e}")))?;
+                buffer.clear();
+            }
+        }
+        if !buffer.is_empty() {
+            self.inner
+                .write_all(&buffer)
+                .map_err(|e| WriteError::Io(format!("Cannot write WAV data: {e}")))?;
+        }
+        self.samples_written = new_samples;
+        Ok(())
+    }
+
+    /// Writes alignment padding if needed and rewrites the RIFF/data sizes.
+    pub(crate) fn finalize(&mut self) -> Result<(), WriteError> {
+        if self.finalized {
+            return Ok(());
+        }
+        let sample_count = usize::try_from(self.samples_written).map_err(|_| {
+            WriteError::Usage("Audio exceeds WAV's 32-bit RIFF size limit".to_string())
+        })?;
+        let layout = wav_layout(sample_count, self.channels, self.rate, self.subtype)
+            .map_err(WriteError::Usage)?;
+        if layout.padding != 0 {
+            self.inner
+                .write_all(&[0])
+                .map_err(|e| WriteError::Io(format!("Cannot finalize WAV padding: {e}")))?;
+        }
+        self.inner
+            .flush()
+            .map_err(|e| WriteError::Io(format!("Cannot flush WAV data: {e}")))?;
+        let header = wav_header(&layout, self.channels, self.rate, self.subtype);
+        self.inner
+            .seek(SeekFrom::Start(0))
+            .map_err(|e| WriteError::Io(format!("Cannot seek to update WAV header: {e}")))?;
+        self.inner
+            .write_all(&header)
+            .map_err(|e| WriteError::Io(format!("Cannot update WAV header: {e}")))?;
+        self.inner
+            .flush()
+            .map_err(|e| WriteError::Io(format!("Cannot flush WAV header: {e}")))?;
+        self.finalized = true;
+        Ok(())
+    }
 }
 
 pub(crate) fn write(
@@ -336,5 +487,128 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
         assert_eq!(audio.sample_rate, 22_050);
         assert_eq!(audio.samples.len(), samples.len());
+    }
+
+    #[test]
+    fn stream_matches_one_shot_wav_for_all_subtypes_and_odd_lengths() {
+        for subtype in [Subtype::Pcm16, Subtype::Pcm24, Subtype::Float32] {
+            for (channels, frames) in [(1usize, 7usize), (2, 5), (3, 1)] {
+                let samples: Vec<f32> = (0..channels * frames)
+                    .map(|i| ((i as f32) * 0.17 - 0.5).sin() * 0.8)
+                    .collect();
+                let expected = wav_bytes(&samples, channels as u16, 48_000, subtype).unwrap();
+                let mut cursor = std::io::Cursor::new(Vec::new());
+                {
+                    let mut stream =
+                        WavStream::new(&mut cursor, channels as u16, 48_000, subtype).unwrap();
+                    assert!(!stream.is_finalized());
+                    let split = channels * (frames / 2);
+                    stream.append(&samples[..split]).unwrap();
+                    stream.append(&[]).unwrap();
+                    stream.append(&samples[split..]).unwrap();
+                    assert_eq!(stream.frames(), frames as u64);
+                    stream.finalize().unwrap();
+                    assert!(stream.is_finalized());
+                    stream.finalize().unwrap();
+                    assert!(matches!(stream.append(&[0.0]), Err(WriteError::Usage(_))));
+                }
+                assert_eq!(
+                    cursor.into_inner(),
+                    expected,
+                    "{subtype:?} {channels}x{frames}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stream_rejects_invalid_append_before_writing() {
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        let mut stream = WavStream::new(&mut cursor, 2, 44_100, Subtype::Pcm16).unwrap();
+        assert!(matches!(stream.append(&[0.0]), Err(WriteError::Usage(_))));
+        assert!(matches!(
+            stream.append(&[0.0, f32::NAN]),
+            Err(WriteError::Usage(_))
+        ));
+        assert_eq!(stream.frames(), 0);
+        assert_eq!(stream.inner.get_ref().len(), 44);
+        stream.finalize().unwrap();
+    }
+
+    struct FailingWriter {
+        inner: std::io::Cursor<Vec<u8>>,
+        bytes_left: usize,
+        fail_seek: bool,
+    }
+
+    impl Write for FailingWriter {
+        fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+            if self.bytes_left == 0 {
+                return Err(std::io::Error::other("disk full"));
+            }
+            let take = buffer.len().min(self.bytes_left);
+            let written = self.inner.write(&buffer[..take])?;
+            self.bytes_left -= written;
+            Ok(written)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.inner.flush()
+        }
+    }
+
+    impl Seek for FailingWriter {
+        fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
+            if self.fail_seek {
+                return Err(std::io::Error::other("seek failed"));
+            }
+            self.inner.seek(position)
+        }
+    }
+
+    #[test]
+    fn stream_io_failures_are_reported_as_io() {
+        let failing = FailingWriter {
+            inner: std::io::Cursor::new(Vec::new()),
+            bytes_left: 0,
+            fail_seek: false,
+        };
+        let err = WavStream::new(failing, 1, 8_000, Subtype::Pcm16)
+            .err()
+            .unwrap();
+        assert_eq!(err.code(), "io");
+
+        let failing = FailingWriter {
+            inner: std::io::Cursor::new(Vec::new()),
+            bytes_left: 44,
+            fail_seek: false,
+        };
+        let mut stream = WavStream::new(failing, 1, 8_000, Subtype::Pcm16).unwrap();
+        let err = stream.append(&[0.25]).unwrap_err();
+        assert_eq!(err.code(), "io");
+        assert_eq!(stream.frames(), 0);
+
+        let failing = FailingWriter {
+            inner: std::io::Cursor::new(Vec::new()),
+            bytes_left: 1024,
+            fail_seek: true,
+        };
+        let mut stream = WavStream::new(failing, 1, 8_000, Subtype::Pcm16).unwrap();
+        stream.append(&[0.25]).unwrap();
+        let err = stream.finalize().unwrap_err();
+        assert_eq!(err.code(), "io");
+        assert!(!stream.is_finalized());
+    }
+
+    #[test]
+    fn stream_validates_header_parameters_before_writing() {
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        let err = WavStream::new(&mut cursor, 0, 44_100, Subtype::Pcm16)
+            .err()
+            .unwrap();
+        assert_eq!(err.code(), "usage");
+        assert!(cursor.get_ref().is_empty());
+        assert!(validate_stream(1, 0, Subtype::Pcm16).is_err());
+        assert!(validate_stream(1, 44_100, Subtype::Pcm16).is_ok());
     }
 }

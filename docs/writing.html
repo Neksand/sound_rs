@@ -32,7 +32,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <a class="brand" href="index.html">sound<span>_rs</span></a>
-  <span class="ver">v0.9.2</span>
+  <span class="ver">v0.9.3</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -79,20 +79,38 @@ are rejected.</p>
 
 <span class="tok-key">with</span> sound_rs.Recorder() <span class="tok-key">as</span> recorder:
     recorder.record_to(<span class="tok-str">&quot;take.wav&quot;</span>, <span class="tok-num">5.0</span>, subtype=<span class="tok-str">&quot;pcm16&quot;</span>)</code></pre>
-<p><code>record_to</code> captures into memory and then calls the WAV writer. It does not
-stream samples to disk while recording. See <a href="recording.html#limits">capture limits</a>.</p>
+<p><code>record_to</code> captures into memory and then calls the WAV writer; pass
+<code>streaming=True</code> to encode chunks to a temporary file during capture, with bounded
+memory. See <a href="recording.html#limits">capture limits</a>.</p>
 
+<h2 id="streaming">Incremental writing: WavWriter</h2>
+<p>For output built in chunks, <code>sound_rs.WavWriter</code> writes a placeholder header,
+appends encoded frames with one small buffer and rewrites the final RIFF/data sizes on
+<code>close()</code>. Use it as a context manager; leaving the block finalizes the file (it
+also best-effort finalizes when dropped). Each <code>write(audio)</code> validates channel
+count, complete frames, finite samples and the classic RIFF size limit before writing.
+I/O failures raise <code>SoundRsError(code="io")</code>. A crash before
+<code>close()</code> leaves an incomplete file; write to a temp path and rename yourself if
+you need crash-atomic replacement.</p>
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
+
+<span class="tok-key">with</span> sound_rs.WavWriter(<span class="tok-str">&quot;long.wav&quot;</span>, <span class="tok-num">48000</span>, <span class="tok-num">2</span>, <span class="tok-str">&quot;pcm24&quot;</span>) <span class="tok-key">as</span> writer:
+    <span class="tok-key">for</span> block <span class="tok-key">in</span> blocks:                  <span class="tok-com"># (frames, 2) float32</span>
+        writer.write(block)
+print(writer.frames, writer.closed)</code></pre>
 <h2 id="memory">Memory and concurrency</h2>
-<p>The writer copies the input and builds the complete encoded WAV buffer before writing it.
-Budget for the array, copied samples and encoded bytes together. Encoding and file I/O release
-the GIL after Python array preparation. Incremental writing and compressed output are not implemented.</p>
+<p><code>write</code> copies the input and builds the complete encoded WAV buffer before
+writing it; budget for the array, copied samples and encoded bytes together. Use
+<code>WavWriter</code> or <code>record_to(streaming=True)</code> for bounded-memory writing.
+Encoding and file I/O release the GIL after Python array preparation. Compressed output is
+not implemented.</p>
 
 <div class="next"><a href="recording.html">← Recording</a><a href="editing.html">Editing and levels →</a></div>
   </main>
-  <aside class="toc"><h2>On this page</h2><a href="#subtypes">Subtypes and sample values</a><a href="#errors">Validation and errors</a><a href="#recording">Saving a recording</a><a href="#memory">Memory and concurrency</a></aside>
+  <aside class="toc"><h2>On this page</h2><a href="#subtypes">Subtypes and sample values</a><a href="#errors">Validation and errors</a><a href="#recording">Saving a recording</a><a href="#streaming">Incremental writing: WavWriter</a><a href="#memory">Memory and concurrency</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.9.2 — MIT</span>
+  <span>sound_rs v0.9.3 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

@@ -138,6 +138,36 @@ audio, rate = sound_rs.load("take.flac")
 sound_rs.write("take.wav", audio, rate, subtype="pcm24")
 ```
 
+## WavWriter
+
+```
+sound_rs.WavWriter(path, sample_rate: int, channels: int, subtype: str = "pcm16")
+```
+
+Incremental WAV writer with bounded memory. It creates `path` (must end in `.wav`), writes a placeholder header, appends complete chunks and rewrites the final RIFF/data sizes on `close()`. Each `write(audio)` takes a 1D mono array (only when the writer has 1 channel) or a 2D `(frames, channels)` float32 array matching the writer's channel count; shape, finite samples and the classic RIFF size limit are validated before writing. `close()` is idempotent; writing after close raises `usage`; I/O failures use `io`.
+
+| Member | Returns | Notes |
+|---|---|---|
+| path | str | Destination path |
+| sample_rate / channels | int | Layout fixed at open |
+| subtype | str | pcm16 ,  pcm24  or  float32 |
+| frames | int | Frames appended so far |
+| closed | bool | True after  close()  or context exit |
+| write(audio) | None | Append complete frames |
+| close() | None | Write padding and final header sizes |
+
+Use `with sound_rs.WavWriter(...) as w:`; leaving the block finalizes the file even if the body raises. A best-effort header finalization also runs when the object is dropped without `close()`. A crash/kill before finalization leaves an incomplete file; write to a temporary path and rename yourself if atomic replacement matters. `WavWriter` does not encode compressed formats.
+
+```
+import numpy as np
+import sound_rs
+
+with sound_rs.WavWriter("long.wav", 48000, 2, "pcm24") as writer:
+    for block in blocks:                    # (frames, 2) float32 each
+        writer.write(block)
+    print(writer.frames)
+```
+
 ## write_bytes
 
 ```
@@ -284,7 +314,7 @@ Opens an input device. Raises `SoundRsError` with `code="device"` when there is 
 | start() | None | Starts capturing |
 | stop() | (ndarray, rate) | Stops and returns what was captured |
 | record(seconds) | (ndarray, rate) | start + wait + stop |
-| record_to(path, seconds, subtype="pcm16") | None | Capture in memory, then write a WAV; path accepts  str  or  os.PathLike , validated with the subtype before capture; also limited to 0…3600 seconds |
+| record_to(path, seconds, subtype="pcm16", streaming=False) | None | Capture and write a WAV; path accepts  str  or  os.PathLike , validated with the subtype before capture; limited to 0…3600 seconds.  streaming=True  encodes chunks to a temporary file during capture (bounded memory), finalizes and renames on success, and removes the temp on failure |
 | device / sample_rate / channels | str / int / int | Device properties |
 
 ## list_input_devices

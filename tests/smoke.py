@@ -36,6 +36,7 @@ def write_wav(path, seconds, rate=RATE, channels=1, width=2):
 def main():
     # The Rust binding must match the documented and typed recording default.
     assert inspect.signature(sound_rs.Recorder.record_to).parameters["subtype"].default == "pcm16"
+    assert inspect.signature(sound_rs.Recorder.record_to).parameters["streaming"].default is False
 
     tmp = tempfile.mkdtemp()
     FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")

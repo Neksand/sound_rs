@@ -34,8 +34,21 @@ with sound_rs.Recorder() as recorder:
     recorder.record_to("take.wav", 5.0, subtype="pcm16")
 ```
 
-`record_to` captures into memory and then calls the WAV writer. It does not stream samples to disk while recording. See [capture limits](recording.html#limits).
+`record_to` captures into memory and then calls the WAV writer; pass `streaming=True` to encode chunks to a temporary file during capture, with bounded memory. See [capture limits](recording.html#limits).
+
+## Incremental writing: WavWriter
+
+For output built in chunks, `sound_rs.WavWriter` writes a placeholder header, appends encoded frames with one small buffer and rewrites the final RIFF/data sizes on `close()`. Use it as a context manager; leaving the block finalizes the file (it also best-effort finalizes when dropped). Each `write(audio)` validates channel count, complete frames, finite samples and the classic RIFF size limit before writing. I/O failures raise `SoundRsError(code="io")`. A crash before `close()` leaves an incomplete file; write to a temp path and rename yourself if you need crash-atomic replacement.
+
+```
+import sound_rs
+
+with sound_rs.WavWriter("long.wav", 48000, 2, "pcm24") as writer:
+    for block in blocks:                  # (frames, 2) float32
+        writer.write(block)
+print(writer.frames, writer.closed)
+```
 
 ## Memory and concurrency
 
-The writer copies the input and builds the complete encoded WAV buffer before writing it. Budget for the array, copied samples and encoded bytes together. Encoding and file I/O release the GIL after Python array preparation. Incremental writing and compressed output are not implemented.
+`write` copies the input and builds the complete encoded WAV buffer before writing it; budget for the array, copied samples and encoded bytes together. Use `WavWriter` or `record_to(streaming=True)` for bounded-memory writing. Encoding and file I/O release the GIL after Python array preparation. Compressed output is not implemented.

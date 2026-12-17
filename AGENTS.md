@@ -17,8 +17,8 @@ decoding to NumPy, frame-first editing/levels and WAV writing. No ffmpeg, no sys
 | `src/player.rs` | the persistent output stream: `Player`, queue, fed streams, underruns |
 | `src/decoder.rs` | incremental `Decoder`: fixed-size blocks, optional resampling and mono |
 | `src/mcp.rs` | Model Context Protocol stdio server (`soundrs mcp`) |
-| `src/recorder.rs` | input devices and `Recorder` |
-| `src/writer.rs` | WAV encoding (`write`) |
+| `src/recorder.rs` | input devices and `Recorder` (in-memory and streaming `record_to`) |
+| `src/writer.rs` | WAV encoding: one-shot `write`/`write_bytes`, incremental `WavStream`/`WavWriter` |
 | `src/cli.rs` | the `soundrs` command |
 | `tests/` | smoke tests, decode fixtures, PCM hashes |
 | `bench/` | benchmark harness (`run.py`) |

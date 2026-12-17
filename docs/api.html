@@ -32,7 +32,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <a class="brand" href="index.html">sound<span>_rs</span></a>
-  <span class="ver">v0.9.2</span>
+  <span class="ver">v0.9.3</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -170,6 +170,37 @@ infinity, incomplete frames, and files too large for classic RIFF are rejected w
 Read-only and strided float32 arrays are accepted; float64 remains a <code>TypeError</code>.</p>
 <pre data-lang=""><code>audio, rate = sound_rs.load(<span class="tok-str">&quot;take.flac&quot;</span>)
 sound_rs.write(<span class="tok-str">&quot;take.wav&quot;</span>, audio, rate, subtype=<span class="tok-str">&quot;pcm24&quot;</span>)</code></pre>
+<h2 id="wavwriter">WavWriter</h2>
+<pre data-lang=""><code>sound_rs.WavWriter(path, sample_rate: int, channels: int, subtype: str = <span class="tok-str">&quot;pcm16&quot;</span>)</code></pre>
+<p>Incremental WAV writer with bounded memory. It creates <code>path</code> (must end in
+<code>.wav</code>), writes a placeholder header, appends complete chunks and rewrites the
+final RIFF/data sizes on <code>close()</code>. Each <code>write(audio)</code> takes a 1D mono
+array (only when the writer has 1 channel) or a 2D <code>(frames, channels)</code> float32
+array matching the writer's channel count; shape, finite samples and the classic RIFF size
+limit are validated before writing. <code>close()</code> is idempotent; writing after close
+raises <code>usage</code>; I/O failures use <code>io</code>.</p>
+<table>
+  <tr><th>Member</th><th>Returns</th><th>Notes</th></tr>
+  <tr><td class="num">path</td><td>str</td><td>Destination path</td></tr>
+  <tr><td class="num">sample_rate / channels</td><td>int</td><td>Layout fixed at open</td></tr>
+  <tr><td class="num">subtype</td><td>str</td><td><code>pcm16</code>, <code>pcm24</code> or <code>float32</code></td></tr>
+  <tr><td class="num">frames</td><td>int</td><td>Frames appended so far</td></tr>
+  <tr><td class="num">closed</td><td>bool</td><td>True after <code>close()</code> or context exit</td></tr>
+  <tr><td class="num">write(audio)</td><td>None</td><td>Append complete frames</td></tr>
+  <tr><td class="num">close()</td><td>None</td><td>Write padding and final header sizes</td></tr>
+</table>
+<p>Use <code>with sound_rs.WavWriter(...) as w:</code>; leaving the block finalizes the file
+even if the body raises. A best-effort header finalization also runs when the object is
+dropped without <code>close()</code>. A crash/kill before finalization leaves an incomplete
+file; write to a temporary path and rename yourself if atomic replacement matters.
+<code>WavWriter</code> does not encode compressed formats.</p>
+<pre data-lang=""><code><span class="tok-key">import</span> numpy <span class="tok-key">as</span> np
+<span class="tok-key">import</span> sound_rs
+
+<span class="tok-key">with</span> sound_rs.WavWriter(<span class="tok-str">&quot;long.wav&quot;</span>, <span class="tok-num">48000</span>, <span class="tok-num">2</span>, <span class="tok-str">&quot;pcm24&quot;</span>) <span class="tok-key">as</span> writer:
+    <span class="tok-key">for</span> block <span class="tok-key">in</span> blocks:                    <span class="tok-com"># (frames, 2) float32 each</span>
+        writer.write(block)
+    print(writer.frames)</code></pre>
 <h2 id="write-bytes">write_bytes</h2>
 <pre data-lang=""><code>sound_rs.write_bytes(audio, sample_rate: int, subtype: str = <span class="tok-str">&quot;pcm16&quot;</span>) -&gt; bytes</code></pre>
 <p>Encodes the same <code>(frames,)</code> or <code>(frames, channels)</code> float32 input as
@@ -280,7 +311,7 @@ there is no microphone or the OS denies access.</p>
   <tr><td class="num">start()</td><td>None</td><td>Starts capturing</td></tr>
   <tr><td class="num">stop()</td><td>(ndarray, rate)</td><td>Stops and returns what was captured</td></tr>
   <tr><td class="num">record(seconds)</td><td>(ndarray, rate)</td><td>start + wait + stop</td></tr>
-  <tr><td class="num">record_to(path, seconds, subtype="pcm16")</td><td>None</td><td>Capture in memory, then write a WAV; path accepts <code>str</code> or <code>os.PathLike</code>, validated with the subtype before capture; also limited to 0…3600 seconds</td></tr>
+  <tr><td class="num">record_to(path, seconds, subtype="pcm16", streaming=False)</td><td>None</td><td>Capture and write a WAV; path accepts <code>str</code> or <code>os.PathLike</code>, validated with the subtype before capture; limited to 0…3600 seconds. <code>streaming=True</code> encodes chunks to a temporary file during capture (bounded memory), finalizes and renames on success, and removes the temp on failure</td></tr>
   <tr><td class="num">device / sample_rate / channels</td><td>str / int / int</td><td>Device properties</td></tr>
 </table>
 
@@ -375,10 +406,10 @@ the input and prepares it for the device, then returns while playback continues.
 
 <div class="next"><a href="migration.html">← Migrating from other libraries</a><a href="benchmarks.html">Benchmarks →</a></div>
   </main>
-  <aside class="toc"><h2>On this page</h2><a href="#module">Module</a><a href="#play-audio">play_audio</a><a href="#is-supported-format">is_supported_format</a><a href="#get-audio-info">get_audio_info</a><a href="#probe">probe</a><a href="#load">load</a><a href="#load-many">load_many</a><a href="#play-array">play_array</a><a href="#play-sine-wave">play_sine_wave</a><a href="#cli">cli</a><a href="#write">write</a><a href="#write-bytes">write_bytes</a><a href="#load-bytes">load_bytes</a><a href="#trim">trim</a><a href="#join">join</a><a href="#gain">gain</a><a href="#fade">fade</a><a href="#normalize">normalize</a><a href="#peak">peak</a><a href="#rms">rms</a><a href="#list-devices">list_devices</a><a href="#recorder">Recorder</a><a href="#list-input-devices">list_input_devices</a><a href="#decoder">Decoder</a><a href="#player">Player</a><a href="#exceptions">Exceptions</a></aside>
+  <aside class="toc"><h2>On this page</h2><a href="#module">Module</a><a href="#play-audio">play_audio</a><a href="#is-supported-format">is_supported_format</a><a href="#get-audio-info">get_audio_info</a><a href="#probe">probe</a><a href="#load">load</a><a href="#load-many">load_many</a><a href="#play-array">play_array</a><a href="#play-sine-wave">play_sine_wave</a><a href="#cli">cli</a><a href="#write">write</a><a href="#wavwriter">WavWriter</a><a href="#write-bytes">write_bytes</a><a href="#load-bytes">load_bytes</a><a href="#trim">trim</a><a href="#join">join</a><a href="#gain">gain</a><a href="#fade">fade</a><a href="#normalize">normalize</a><a href="#peak">peak</a><a href="#rms">rms</a><a href="#list-devices">list_devices</a><a href="#recorder">Recorder</a><a href="#list-input-devices">list_input_devices</a><a href="#decoder">Decoder</a><a href="#player">Player</a><a href="#exceptions">Exceptions</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.9.2 — MIT</span>
+  <span>sound_rs v0.9.3 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

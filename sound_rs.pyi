@@ -10,6 +10,7 @@ __version__: str
 
 __all__ = [
     "Player",
+    "WavWriter",
     "SoundRsError",
     "get_audio_info",
     "probe",
@@ -213,11 +214,16 @@ class Recorder:
     def record(self, seconds: float) -> Tuple[npt.NDArray[np.float32], int]:
         """Record for 0 to 3600 seconds; longer takes use start() and stop()."""
     def record_to(
-        self, path: _Path, seconds: float, subtype: str = "pcm16"
+        self, path: _Path, seconds: float, subtype: str = "pcm16", streaming: bool = False
     ) -> None:
         """Record to memory, then write a WAV; validates `path` and `subtype` first.
 
         `seconds` is limited to 0..3600; longer takes use start() and stop().
+        With `streaming=True`, chunks are encoded to a temporary file during
+        capture (bounded memory), finalized and renamed into place only after a
+        successful take; faults remove the temp and leave an existing
+        destination untouched. The streamed take is bounded by classic RIFF WAV
+        size instead of the 230 M sample in-memory limit.
         """
 
 def list_devices() -> List[Tuple[int, str, bool]]:
@@ -256,6 +262,47 @@ class Decoder:
     def __next__(self) -> npt.NDArray[np.float32]: ...
     def __enter__(self) -> Decoder: ...
     def __exit__(self, *args: object) -> None: ...
+
+class WavWriter:
+    """Incremental WAV writer with bounded memory.
+
+    Opens `path` (must end in `.wav`) and writes a placeholder header, then
+    appends complete float32 frames chunk by chunk. `close()` or leaving a
+    `with` block writes padding and rewrites the final RIFF/data sizes.
+    Crash/kill before finalization leaves an incomplete file; writes are not
+    atomic until `close()` finishes. `subtype` is `pcm16`, `pcm24` or `float32`.
+    """
+
+    def __init__(
+        self, path: _Path, sample_rate: int, channels: int, subtype: str = "pcm16"
+    ) -> None: ...
+    @property
+    def path(self) -> str: ...
+    @property
+    def sample_rate(self) -> int: ...
+    @property
+    def channels(self) -> int: ...
+    @property
+    def subtype(self) -> str: ...
+    @property
+    def frames(self) -> int:
+        """Frames appended so far."""
+
+    @property
+    def closed(self) -> bool: ...
+    def write(self, audio: npt.NDArray[np.float32]) -> None:
+        """Append a 1D mono (only when `channels == 1`) or 2D `(frames, channels)` array.
+
+        The array must have exactly the writer's channel count and finite
+        samples; validation and the RIFF size limit are checked before writing.
+        After `close()` this raises SoundRsError(code="usage").
+        """
+
+    def close(self) -> None:
+        """Finalize padding and header sizes. Idempotent; I/O failures raise code="io"."""
+
+    def __enter__(self) -> WavWriter: ...
+    def __exit__(self, exc_type, exc_value, traceback) -> None: ...
 
 class Player:
     """One output stream kept open, so playback starts without re-opening the device."""

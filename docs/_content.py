@@ -60,8 +60,10 @@ analysis, sound_rs replaces a stack of libraries with one wheel.
       instead of retaining the whole decoded track.</li>
   <li><strong>Decoding to arrays</strong> for analysis, one file at a time or in parallel,
       with optional resampling and mono conversion.</li>
-  <li><strong>Recording</strong> from an input device to float32 arrays or straight to WAV.</li>
-  <li><strong>Writing</strong> WAV in PCM16, PCM24 or float32; save a recorded take in one call.</li>
+  <li><strong>Recording</strong> from an input device to float32 arrays or straight to WAV;
+      <code>record_to(..., streaming=True)</code> streams a take to disk with bounded memory.</li>
+  <li><strong>Writing</strong> WAV in PCM16, PCM24 or float32; save a recorded take in one call
+      or append chunks with <code>WavWriter</code>.</li>
   <li><strong>Editing and levels</strong> on float32 arrays: <code>trim</code>, <code>join</code>,
       <code>gain</code> (dB), <code>fade</code>, <code>normalize</code>, <code>peak</code> and
       <code>rms</code> — frame counts, new arrays, finite-input validation.</li>
@@ -926,6 +928,41 @@ Read-only and strided float32 arrays are accepted; float64 remains a <code>TypeE
 audio, rate = sound_rs.load("take.flac")
 sound_rs.write("take.wav", audio, rate, subtype="pcm24")
 """) + """
+<h2 id="wavwriter">WavWriter</h2>
+""" + code("""
+sound_rs.WavWriter(path, sample_rate: int, channels: int, subtype: str = "pcm16")
+""") + """
+<p>Incremental WAV writer with bounded memory. It creates <code>path</code> (must end in
+<code>.wav</code>), writes a placeholder header, appends complete chunks and rewrites the
+final RIFF/data sizes on <code>close()</code>. Each <code>write(audio)</code> takes a 1D mono
+array (only when the writer has 1 channel) or a 2D <code>(frames, channels)</code> float32
+array matching the writer's channel count; shape, finite samples and the classic RIFF size
+limit are validated before writing. <code>close()</code> is idempotent; writing after close
+raises <code>usage</code>; I/O failures use <code>io</code>.</p>
+<table>
+  <tr><th>Member</th><th>Returns</th><th>Notes</th></tr>
+  <tr><td class="num">path</td><td>str</td><td>Destination path</td></tr>
+  <tr><td class="num">sample_rate / channels</td><td>int</td><td>Layout fixed at open</td></tr>
+  <tr><td class="num">subtype</td><td>str</td><td><code>pcm16</code>, <code>pcm24</code> or <code>float32</code></td></tr>
+  <tr><td class="num">frames</td><td>int</td><td>Frames appended so far</td></tr>
+  <tr><td class="num">closed</td><td>bool</td><td>True after <code>close()</code> or context exit</td></tr>
+  <tr><td class="num">write(audio)</td><td>None</td><td>Append complete frames</td></tr>
+  <tr><td class="num">close()</td><td>None</td><td>Write padding and final header sizes</td></tr>
+</table>
+<p>Use <code>with sound_rs.WavWriter(...) as w:</code>; leaving the block finalizes the file
+even if the body raises. A best-effort header finalization also runs when the object is
+dropped without <code>close()</code>. A crash/kill before finalization leaves an incomplete
+file; write to a temporary path and rename yourself if atomic replacement matters.
+<code>WavWriter</code> does not encode compressed formats.</p>
+""" + code("""
+import numpy as np
+import sound_rs
+
+with sound_rs.WavWriter("long.wav", 48000, 2, "pcm24") as writer:
+    for block in blocks:                    # (frames, 2) float32 each
+        writer.write(block)
+    print(writer.frames)
+""") + """
 <h2 id="write-bytes">write_bytes</h2>
 """ + code("""
 sound_rs.write_bytes(audio, sample_rate: int, subtype: str = "pcm16") -> bytes
@@ -1074,7 +1111,7 @@ there is no microphone or the OS denies access.</p>
   <tr><td class="num">start()</td><td>None</td><td>Starts capturing</td></tr>
   <tr><td class="num">stop()</td><td>(ndarray, rate)</td><td>Stops and returns what was captured</td></tr>
   <tr><td class="num">record(seconds)</td><td>(ndarray, rate)</td><td>start + wait + stop</td></tr>
-  <tr><td class="num">record_to(path, seconds, subtype="pcm16")</td><td>None</td><td>Capture in memory, then write a WAV; path accepts <code>str</code> or <code>os.PathLike</code>, validated with the subtype before capture; also limited to 0…3600 seconds</td></tr>
+  <tr><td class="num">record_to(path, seconds, subtype="pcm16", streaming=False)</td><td>None</td><td>Capture and write a WAV; path accepts <code>str</code> or <code>os.PathLike</code>, validated with the subtype before capture; limited to 0…3600 seconds. <code>streaming=True</code> encodes chunks to a temporary file during capture (bounded memory), finalizes and renames on success, and removes the temp on failure</td></tr>
   <tr><td class="num">device / sample_rate / channels</td><td>str / int / int</td><td>Device properties</td></tr>
 </table>
 
@@ -1437,6 +1474,33 @@ page(
     """
 <p class="kicker">12 · Reference</p>
 <h1>Changelog</h1>
+<h2 id="v093">0.9.3</h2>
+<p class="kicker">Streaming WAV writer and incremental recording</p>
+<ul>
+  <li>New <code>sound_rs.WavWriter(path, sample_rate, channels, subtype="pcm16")</code>:
+      writes a placeholder header, appends complete 1D/2D float32 chunks with one small
+      encode buffer, validates shape/finite samples/RIFF limits before writing, and rewrites
+      the final RIFF/data sizes (plus padding) on <code>close()</code> or context exit.
+      Exposes <code>path</code>, <code>sample_rate</code>, <code>channels</code>,
+      <code>subtype</code>, <code>frames</code>, <code>closed</code>; writes after close are
+      <code>usage</code>, file failures are <code>io</code>; <code>close()</code> is
+      idempotent and drop does a best-effort finalize.</li>
+  <li><code>Recorder.record_to(path, seconds, subtype="pcm16", streaming=True)</code>:
+      the capture collector encodes chunks to a temporary WAV in the destination directory
+      with bounded memory and trims to the exact requested frame budget. On success the temp
+      is finalized and renamed into place; on overflow/device/write errors the temp is
+      removed and an existing destination is left untouched. Destination/subtype/RIFF size
+      are validated before the microphone opens; the 0…3600 seconds limit still applies.</li>
+  <li>Writer internals share one header builder; <code>WavStream</code> works over any
+      <code>Write + Seek</code>. Tests compare chunked output byte-for-byte with
+      <code>write_bytes</code> for all subtypes/channel counts, and inject failing writers to
+      cover header/append/finalize I/O errors and the missing-temp rename path.</li>
+  <li>Docs and tests cover streaming writing and recording; the 230 M sample in-memory limit
+      stays for <code>record()</code>/<code>stop()</code>/<code>record_to(streaming=False)</code>,
+      while streaming is bounded by the classic RIFF WAV size limit. Tests: 122 Rust, 83
+      Python. Details:
+      <a href="https://github.com/Neksand/sound_rs/blob/master/docs/reports/0.9.3-report.md">0.9.3 report</a>.</li>
+</ul>
 <h2 id="v092">0.9.2</h2>
 <p class="kicker">Editing from the CLI and MCP</p>
 <ul>
@@ -2008,10 +2072,19 @@ import sound_rs
 with sound_rs.Recorder() as recorder:
     recorder.record_to("take.wav", 5.0, subtype="pcm24")
 """) + """
-<p><code>record_to</code> captures the take in memory, then writes it; it is not incremental
-disk recording. For preprocessing or another destination, record to an array
+<p>By default <code>record_to</code> captures the take in memory, then writes it. Pass
+<code>streaming=True</code> to encode chunks to a temporary file while recording, so memory
+stays bounded; the header is finalized and the temp file renamed into place only on success.
+On overflow, device faults or write errors the temp file is removed and an existing
+destination is left untouched. For preprocessing or another destination, record to an array
 and use <code>sound_rs.write</code>, which writes the same
 <code>(frames, channels)</code> layout that <code>load</code> returns.</p>
+""" + code("""
+with sound_rs.Recorder() as recorder:
+    recorder.record_to("long-take.wav", 300.0, subtype="pcm24", streaming=True)
+""") + """
+<p>The input ring is still one second; a fault still raises and never returns a successful
+partial take.</p>
 """ + code("""
 import sound_rs
 
@@ -2027,17 +2100,21 @@ sound_rs.write("take.wav", audio, rate, subtype="float32")
   <li>Capture starts when the device delivers its first buffer. Startup latency can make a
       timed take shorter than requested; the recorder does not add frames to hide it.</li>
   <li>The callback writes to a bounded input ring (normally one second, at most 4 MiB).
-      A collector thread stores the take outside the audio callback. The recording limit
-      remains 230 M float32 samples (920 MB of payload, roughly 40 minutes at 48 kHz stereo).
-      This is not a cap on total process memory or a hard real-time guarantee.</li>
+      A collector thread stores the take outside the audio callback. The in-memory path
+      (<code>record()</code>, <code>stop()</code>, <code>record_to(streaming=False)</code>)
+      is limited to 230 M float32 samples (920 MB of payload, roughly 40 minutes at 48 kHz
+      stereo); <code>streaming=True</code> writes chunks to disk instead and is bounded by the
+      classic RIFF WAV size limit. This is not a cap on total process memory or a hard
+      real-time guarantee.</li>
   <li>Input overflow invalidates the take with <code>code="stalled"</code>, the storage limit
       or allocation failure uses <code>unsupported</code>, and a backend failure uses
       <code>device</code>. The library does not return a successful partial take after these
       faults. <code>stop()</code> drains the final callback and joins the collector with the
       GIL released.</li>
-  <li><code>record_to()</code> records to memory before writing the WAV; it is not an
-      incremental disk recorder. It validates the destination path and subtype before
-      capture starts, so a bad argument does not cost a failed take.</li>
+  <li><code>record_to()</code> validates the destination path, subtype and RIFF size before
+      capture starts, so a bad argument does not cost a failed take. With
+      <code>streaming=True</code> it writes to a temp file and renames on success; failures
+      remove the temp and leave an existing destination untouched.</li>
   <li>No resampling, mixing or effects on input — capture is raw device audio.</li>
   <li>Playback and recording use independent streams. Simultaneous access depends on backend
       and device support; there is no shared clock or synchronization guarantee.</li>
@@ -2090,13 +2167,33 @@ import sound_rs
 with sound_rs.Recorder() as recorder:
     recorder.record_to("take.wav", 5.0, subtype="pcm16")
 """) + """
-<p><code>record_to</code> captures into memory and then calls the WAV writer. It does not
-stream samples to disk while recording. See <a href="recording.html#limits">capture limits</a>.</p>
+<p><code>record_to</code> captures into memory and then calls the WAV writer; pass
+<code>streaming=True</code> to encode chunks to a temporary file during capture, with bounded
+memory. See <a href="recording.html#limits">capture limits</a>.</p>
 
+<h2 id="streaming">Incremental writing: WavWriter</h2>
+<p>For output built in chunks, <code>sound_rs.WavWriter</code> writes a placeholder header,
+appends encoded frames with one small buffer and rewrites the final RIFF/data sizes on
+<code>close()</code>. Use it as a context manager; leaving the block finalizes the file (it
+also best-effort finalizes when dropped). Each <code>write(audio)</code> validates channel
+count, complete frames, finite samples and the classic RIFF size limit before writing.
+I/O failures raise <code>SoundRsError(code="io")</code>. A crash before
+<code>close()</code> leaves an incomplete file; write to a temp path and rename yourself if
+you need crash-atomic replacement.</p>
+""" + code("""
+import sound_rs
+
+with sound_rs.WavWriter("long.wav", 48000, 2, "pcm24") as writer:
+    for block in blocks:                  # (frames, 2) float32
+        writer.write(block)
+print(writer.frames, writer.closed)
+""") + """
 <h2 id="memory">Memory and concurrency</h2>
-<p>The writer copies the input and builds the complete encoded WAV buffer before writing it.
-Budget for the array, copied samples and encoded bytes together. Encoding and file I/O release
-the GIL after Python array preparation. Incremental writing and compressed output are not implemented.</p>
+<p><code>write</code> copies the input and builds the complete encoded WAV buffer before
+writing it; budget for the array, copied samples and encoded bytes together. Use
+<code>WavWriter</code> or <code>record_to(streaming=True)</code> for bounded-memory writing.
+Encoding and file I/O release the GIL after Python array preparation. Compressed output is
+not implemented.</p>
 """,
 )
 
@@ -2303,8 +2400,10 @@ is detected or that decoder output is bit-identical across CPUs and dependency v
   <li><code>load</code> retains its result plus decoding/conversion temporaries;
       <code>load_many</code> retains the whole batch. The initial reservation ceiling is not
       a total decode-memory limit.</li>
-  <li>Recording limits captured payload to 230 M samples (920 MB), with ring/process overhead
-      additional. <code>record_to</code> and <code>write</code> also build an encoded WAV buffer.</li>
+  <li>Recording limits the in-memory path to 230 M samples (920 MB), with ring/process
+      overhead additional. <code>record_to(streaming=True)</code> and <code>WavWriter</code>
+      hold only small buffers but must fit the classic RIFF WAV size limit.
+      <code>write</code> and non-streaming <code>record_to</code> also build an encoded WAV buffer.</li>
   <li>Historical streaming and soak RSS measurements are observations on one system;
       <a href="benchmarks.html">benchmark results</a> are not memory guarantees.</li>
 </ul>

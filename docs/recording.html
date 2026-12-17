@@ -32,7 +32,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <a class="brand" href="index.html">sound<span>_rs</span></a>
-  <span class="ver">v0.9.2</span>
+  <span class="ver">v0.9.3</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -84,10 +84,17 @@ sound_rs.write(<span class="tok-str">&quot;take.wav&quot;</span>, audio, rate, s
 
 <span class="tok-key">with</span> sound_rs.Recorder() <span class="tok-key">as</span> recorder:
     recorder.record_to(<span class="tok-str">&quot;take.wav&quot;</span>, <span class="tok-num">5.0</span>, subtype=<span class="tok-str">&quot;pcm24&quot;</span>)</code></pre>
-<p><code>record_to</code> captures the take in memory, then writes it; it is not incremental
-disk recording. For preprocessing or another destination, record to an array
+<p>By default <code>record_to</code> captures the take in memory, then writes it. Pass
+<code>streaming=True</code> to encode chunks to a temporary file while recording, so memory
+stays bounded; the header is finalized and the temp file renamed into place only on success.
+On overflow, device faults or write errors the temp file is removed and an existing
+destination is left untouched. For preprocessing or another destination, record to an array
 and use <code>sound_rs.write</code>, which writes the same
 <code>(frames, channels)</code> layout that <code>load</code> returns.</p>
+<pre data-lang=""><code><span class="tok-key">with</span> sound_rs.Recorder() <span class="tok-key">as</span> recorder:
+    recorder.record_to(<span class="tok-str">&quot;long-take.wav&quot;</span>, <span class="tok-num">300.0</span>, subtype=<span class="tok-str">&quot;pcm24&quot;</span>, streaming=<span class="tok-key">True</span>)</code></pre>
+<p>The input ring is still one second; a fault still raises and never returns a successful
+partial take.</p>
 <pre data-lang=""><code><span class="tok-key">import</span> sound_rs
 
 audio, rate = sound_rs.Recorder().record(<span class="tok-num">5.0</span>)
@@ -101,17 +108,21 @@ sound_rs.write(<span class="tok-str">&quot;take.wav&quot;</span>, audio, rate, s
   <li>Capture starts when the device delivers its first buffer. Startup latency can make a
       timed take shorter than requested; the recorder does not add frames to hide it.</li>
   <li>The callback writes to a bounded input ring (normally one second, at most 4 MiB).
-      A collector thread stores the take outside the audio callback. The recording limit
-      remains 230 M float32 samples (920 MB of payload, roughly 40 minutes at 48 kHz stereo).
-      This is not a cap on total process memory or a hard real-time guarantee.</li>
+      A collector thread stores the take outside the audio callback. The in-memory path
+      (<code>record()</code>, <code>stop()</code>, <code>record_to(streaming=False)</code>)
+      is limited to 230 M float32 samples (920 MB of payload, roughly 40 minutes at 48 kHz
+      stereo); <code>streaming=True</code> writes chunks to disk instead and is bounded by the
+      classic RIFF WAV size limit. This is not a cap on total process memory or a hard
+      real-time guarantee.</li>
   <li>Input overflow invalidates the take with <code>code="stalled"</code>, the storage limit
       or allocation failure uses <code>unsupported</code>, and a backend failure uses
       <code>device</code>. The library does not return a successful partial take after these
       faults. <code>stop()</code> drains the final callback and joins the collector with the
       GIL released.</li>
-  <li><code>record_to()</code> records to memory before writing the WAV; it is not an
-      incremental disk recorder. It validates the destination path and subtype before
-      capture starts, so a bad argument does not cost a failed take.</li>
+  <li><code>record_to()</code> validates the destination path, subtype and RIFF size before
+      capture starts, so a bad argument does not cost a failed take. With
+      <code>streaming=True</code> it writes to a temp file and renames on success; failures
+      remove the temp and leave an existing destination untouched.</li>
   <li>No resampling, mixing or effects on input — capture is raw device audio.</li>
   <li>Playback and recording use independent streams. Simultaneous access depends on backend
       and device support; there is no shared clock or synchronization guarantee.</li>
@@ -122,7 +133,7 @@ sound_rs.write(<span class="tok-str">&quot;take.wav&quot;</span>, audio, rate, s
   <aside class="toc"><h2>On this page</h2><a href="#devices">Devices</a><a href="#start-stop">start and stop</a><a href="#wav">Writing a WAV</a><a href="#save">Saving a take</a><a href="#limits">Limits</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.9.2 — MIT</span>
+  <span>sound_rs v0.9.3 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

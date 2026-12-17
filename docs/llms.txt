@@ -4,7 +4,7 @@
 > Opus/WebM without ffmpeg, with bounded playback streaming and a typed API. Python 3.10+, wheels for Linux
 > x86_64/aarch64 (glibc), Linux x86_64 (musl), Windows amd64, macOS arm64/Intel.
 
-Version 0.9.2. Install with `pip install sound_rs`. Every decoder is compiled into
+Version 0.9.3. Install with `pip install sound_rs`. Every decoder is compiled into
 the wheel; there is no ffmpeg, PortAudio or libsndfile dependency. Covers one-shot and
 persistent streaming playback with seek, NumPy decode/resample, microphone recording,
 WAV writing, metadata probing, the `soundrs` CLI and an MCP server.
@@ -14,9 +14,11 @@ the GIL; decoding returns float32 `(frames, channels)` arrays; library failures 
 `unsupported` or `usage`.
 Python argument conversion can raise TypeError or OverflowError. Linux wheels bundle
 the ALSA runtime; source builds need ALSA development headers. Full load/load_many and
-recording retain samples in memory; `Decoder` yields bounded blocks. Create, use and
+in-memory recording retain samples in memory; `Decoder` yields bounded blocks. Create, use and
 destroy each Player/Recorder on the same thread. Playback waits release the GIL;
-preparation and teardown can still hold it. record_to captures in memory, then writes.
+preparation and teardown can still hold it. record_to captures in memory then writes;
+record_to(streaming=True) encodes chunks to a temp WAV during capture and renames on
+success. `WavWriter` appends chunks to a WAV with bounded memory and finalizes on close().
 The `soundrs` CLI supports `info --json`, `convert` and `edit` (trim/gain/fade/
 normalize with seconds, dB and linear peak, plus a JSON summary) for shell and agent
 workflows. `soundrs mcp` starts a Model Context Protocol stdio server with

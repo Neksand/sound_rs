@@ -39,7 +39,7 @@ The contract is to report malformed input without a panic crossing the Python bo
 
 - `load` retains its result plus decoding/conversion temporaries; `load_many` retains the whole batch. The initial reservation ceiling is not a total decode-memory limit.
 
-- Recording limits captured payload to 230 M samples (920 MB), with ring/process overhead additional. `record_to` and `write` also build an encoded WAV buffer.
+- Recording limits the in-memory path to 230 M samples (920 MB), with ring/process overhead additional. `record_to(streaming=True)` and `WavWriter` hold only small buffers but must fit the classic RIFF WAV size limit. `write` and non-streaming `record_to` also build an encoded WAV buffer.
 
 - Historical streaming and soak RSS measurements are observations on one system; [benchmark results](benchmarks.html) are not memory guarantees.
 
