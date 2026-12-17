@@ -219,7 +219,7 @@ impl Decoder {
             .core
             .as_mut()
             .ok_or_else(|| crate::error_with("usage", "Decoder is closed".to_string()))?;
-        let samples = core.read(wanted).map_err(crate::error)?;
+        let samples = core.read(wanted).map_err(decoder_error)?;
         decoded_array(py, samples, core.channels())
     }
 
@@ -236,7 +236,7 @@ impl Decoder {
             .core
             .as_mut()
             .ok_or_else(|| crate::error_with("usage", "Decoder is closed".to_string()))?;
-        let samples = core.read(self.block_frames).map_err(crate::error)?;
+        let samples = core.read(self.block_frames).map_err(decoder_error)?;
         if samples.is_empty() {
             return Ok(None);
         }
@@ -255,6 +255,15 @@ impl Decoder {
         _traceback: Bound<'py, PyAny>,
     ) {
         self.close();
+    }
+}
+
+/// Request-size failures are caller input errors, not container format errors.
+fn decoder_error(message: String) -> PyErr {
+    if message.starts_with("Requested block is too large") {
+        crate::error_with("usage", message)
+    } else {
+        crate::error(message)
     }
 }
 

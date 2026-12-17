@@ -77,6 +77,9 @@ class McpTests(unittest.TestCase):
             responses = [json.loads(line) for line in result.stdout.splitlines()]
             info = json.loads(responses[0]["result"]["content"][0]["text"])
             self.assertEqual((info["sample_rate"], info["channels"]), (44100, 2))
+            self.assertEqual((info["codec"], info["bit_depth"]), ("pcm_s16le", 16))
+            self.assertEqual(info["frames"], 11025)
+            self.assertAlmostEqual(info["duration_seconds"], 0.25, places=3)
             converted = json.loads(responses[1]["result"]["content"][0]["text"])
             self.assertTrue(output.is_file())
             self.assertGreater(converted["bytes"], 0)

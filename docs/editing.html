@@ -32,7 +32,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <a class="brand" href="index.html">sound<span>_rs</span></a>
-  <span class="ver">v0.9.0</span>
+  <span class="ver">v0.9.1</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -93,7 +93,8 @@ print(intro.shape, answer.shape)</code></pre>
 <p><code>join([clip_a, clip_b, ...])</code> concatenates clips in order. All inputs must have
 the same channel count; a 1D mono clip and a <code>(frames, 1)</code> array share channel
 count 1. The result is 1D only when every input is 1D, otherwise 2D
-<code>(total_frames, channels)</code>.</p>
+<code>(total_frames, channels)</code>. Pass a sequence (list or tuple); a bare NumPy array
+raises <code>usage</code> rather than flattening its rows.</p>
 <pre data-lang=""><code>intro = sound_rs.fade(intro, int(<span class="tok-num">0.3</span> * rate), int(<span class="tok-num">0.5</span> * rate))
 answer = sound_rs.fade(answer, int(<span class="tok-num">0.2</span> * rate), int(<span class="tok-num">0.5</span> * rate))
 episode = sound_rs.join([intro, answer])
@@ -115,17 +116,19 @@ All channels share the same frame factor.</p>
 <pre data-lang=""><code>faded = sound_rs.fade(episode, int(<span class="tok-num">0.25</span> * rate), int(<span class="tok-num">1.0</span> * rate))</code></pre>
 <h2 id="normalize">normalize</h2>
 <p><code>normalize(audio, target_peak=1.0)</code> scales by one factor so the largest absolute
-sample equals <code>target_peak</code> (linear amplitude). Silent audio has peak 0 and is
-returned unchanged as a copy; no division by zero occurs. The default target is full scale
-1.0; <code>0.9</code> leaves headroom and <code>10 ** (-1 / 20)</code> is −1 dBFS.
-<code>target_peak</code> must be finite and positive in the float32 range.</p>
+sample equals <code>target_peak</code> within float32 rounding (linear amplitude). Silent
+audio has peak 0 and is returned unchanged as a copy; no division by zero occurs. The default
+target is full scale 1.0; <code>0.9</code> leaves headroom and
+<code>10 ** (-1 / 20)</code> is −1 dBFS. <code>target_peak</code> must be finite and positive
+in the float32 range.</p>
 <pre data-lang=""><code>balanced = sound_rs.normalize(episode, <span class="tok-num">0.9</span>)</code></pre>
 <h2 id="levels">peak and rms</h2>
 <p><code>peak(audio)</code> returns the maximum absolute sample across every frame and
-channel; <code>rms(audio)</code> returns <code>sqrt(mean(sample²))</code> over all samples,
-accumulated in f64 for stability. Both return a Python float, <code>0.0</code> for empty
-audio, and raise <code>usage</code> for non-finite input. They are sample level measurements,
-not a loudness standard (LUFS) and not per-channel arrays.</p>
+channel, preserving the exact float32 sample value; <code>rms(audio)</code> returns
+<code>sqrt(mean(sample²))</code> over all samples, accumulated in f64 and returned with f64
+precision (not rounded back to float32). Both return a Python float, <code>0.0</code> for
+empty audio, and raise <code>usage</code> for non-finite input. They are sample level
+measurements, not a loudness standard (LUFS) and not per-channel arrays.</p>
 <pre data-lang=""><code><span class="tok-key">import</span> math
 <span class="tok-key">import</span> sound_rs
 
@@ -163,7 +166,7 @@ other libraries see <a href="migration.html#pydub">Coming from pydub</a>.</p>
   <aside class="toc"><h2>On this page</h2><a href="#model">The model</a><a href="#trim">trim</a><a href="#join">join</a><a href="#gain">gain</a><a href="#fade">fade</a><a href="#normalize">normalize</a><a href="#levels">peak and rms</a><a href="#workflow">A complete edit</a><a href="#limits">What editing does not cover</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.9.0 — MIT</span>
+  <span>sound_rs v0.9.1 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

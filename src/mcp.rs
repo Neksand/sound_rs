@@ -60,7 +60,7 @@ fn handle_line(line: &str) -> Option<Value> {
                     "protocolVersion": requested,
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": "Use audio_info for metadata and convert to write WAV files. Paths are local; no audio device is opened."
+                    "instructions": "Use audio_info for metadata (rate, channels, duration, frames, codec, bit depth) and convert to write WAV files. Paths are local; no audio device is opened."
                 }),
             ))
         }
@@ -87,7 +87,7 @@ fn tools() -> Value {
     json!([
         {
             "name": "audio_info",
-            "description": "Read sample rate, channel count and duration from an audio file without decoding the whole file unless the header lacks a duration.",
+            "description": "Read sample rate, channel count, duration, frame count, codec and bit depth from an audio file without decoding the whole file unless the header lacks those fields.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -132,14 +132,17 @@ fn call_tool(id: Option<Value>, request: &Value) -> Value {
             let Some(path) = args.get("path").and_then(Value::as_str) else {
                 return tool_error(id, "audio_info requires a string 'path'");
             };
-            match crate::audio::info_or_decode(path) {
-                Ok((rate, channels, duration)) => tool_text(
+            match crate::audio::details(path) {
+                Ok(details) => tool_text(
                     id,
                     &json!({
                         "file": path,
-                        "sample_rate": rate,
-                        "channels": channels,
-                        "duration_seconds": duration
+                        "sample_rate": details.sample_rate,
+                        "channels": details.channels,
+                        "duration_seconds": details.duration_seconds,
+                        "frames": details.frames,
+                        "codec": details.codec,
+                        "bit_depth": details.bit_depth
                     })
                     .to_string(),
                 ),

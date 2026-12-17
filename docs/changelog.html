@@ -32,7 +32,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <a class="brand" href="index.html">sound<span>_rs</span></a>
-  <span class="ver">v0.9.0</span>
+  <span class="ver">v0.9.1</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -45,6 +45,33 @@
 
 <p class="kicker">12 · Reference</p>
 <h1>Changelog</h1>
+<h2 id="v091">0.9.1</h2>
+<p class="kicker">Edge cases, precision and speed</p>
+<ul>
+  <li>Fixed <code>load(offset=...)</code> at or past the end returning one stale frame; it now
+      returns an empty <code>(0, channels)</code> array, preserving optional mono/resampling
+      and channel count. Valid zero-frame WAVs written by <code>write</code> now load and
+      <code>load_bytes</code> back as empty instead of failing with <code>format</code>;
+      <code>Decoder</code> yields no blocks for them.</li>
+  <li><code>join</code> rejects a single NumPy array (any dtype/ndim) with <code>usage</code>
+      instead of iterating its rows; <code>load_many("file")</code> raises a clear
+      <code>TypeError</code> telling callers to wrap the path in a list. An oversized
+      <code>Decoder.read()</code> request now reports <code>usage</code> (was
+      <code>format</code>) and leaves the decoder usable.</li>
+  <li>MCP <code>audio_info</code> now returns <code>codec</code>, <code>bit_depth</code>,
+      <code>frames</code> and nullable <code>duration_seconds</code>, matching
+      <code>probe()</code> and <code>soundrs info --json</code>.</li>
+  <li>Precision: <code>peak</code> and <code>rms</code> return f64 Python floats (RMS is no
+      longer rounded through float32); fade frame factors are computed in f64.</li>
+  <li>Speed and memory: contiguous NumPy inputs copy with a single memcpy; unary edits
+      operate in the owned buffer (one fewer allocation/copy), trimming shrinks
+      oversized backing buffers; <code>load_many</code> reuses Rayon's global pool and skips
+      pool setup for one file.</li>
+  <li>Agent/developer comfort: module docstring and <code>__all__</code> are exposed at
+      runtime; API docs, stubs and the
+      <a href="https://github.com/Neksand/sound_rs/blob/master/docs/reports/0.9.1-report.md">0.9.1 report</a>
+      document the edge contracts. Tests: 110 Rust, 74 Python.</li>
+</ul>
 <h2 id="v090">0.9.0</h2>
 <p class="kicker">Editing and level analysis</p>
 <ul>
@@ -250,10 +277,10 @@
 
 <div class="next"><a href="faq.html">← Troubleshooting</a></div>
   </main>
-  <aside class="toc"><h2>On this page</h2><a href="#v090">0.9.0</a><a href="#v082">0.8.2</a><a href="#v081">0.8.1</a><a href="#v080">0.8.0</a><a href="#v070">0.7.0</a><a href="#v060">0.6.0</a><a href="#v051">0.5.1</a><a href="#v050">0.5.0</a><a href="#v042">0.4.2</a><a href="#v041">0.4.1</a><a href="#v040">0.4.0</a><a href="#v032">0.3.2</a><a href="#v031">0.3.1</a><a href="#v030">0.3.0</a><a href="#v022">0.2.2</a><a href="#v021">0.2.1</a><a href="#v020">0.2.0</a><a href="#v018">0.1.8</a><a href="#v017">0.1.7</a></aside>
+  <aside class="toc"><h2>On this page</h2><a href="#v091">0.9.1</a><a href="#v090">0.9.0</a><a href="#v082">0.8.2</a><a href="#v081">0.8.1</a><a href="#v080">0.8.0</a><a href="#v070">0.7.0</a><a href="#v060">0.6.0</a><a href="#v051">0.5.1</a><a href="#v050">0.5.0</a><a href="#v042">0.4.2</a><a href="#v041">0.4.1</a><a href="#v040">0.4.0</a><a href="#v032">0.3.2</a><a href="#v031">0.3.1</a><a href="#v030">0.3.0</a><a href="#v022">0.2.2</a><a href="#v021">0.2.1</a><a href="#v020">0.2.0</a><a href="#v018">0.1.8</a><a href="#v017">0.1.7</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.9.0 — MIT</span>
+  <span>sound_rs v0.9.1 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

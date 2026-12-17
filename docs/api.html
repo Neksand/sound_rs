@@ -32,7 +32,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <a class="brand" href="index.html">sound<span>_rs</span></a>
-  <span class="ver">v0.9.0</span>
+  <span class="ver">v0.9.1</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -107,8 +107,11 @@ audio plus decoder and conversion/resampling temporaries.</p>
 <p>Raises <code>SoundRsError</code> for an unreadable file or when the build has no NumPy
 support.</p>
 <p><code>offset</code> and <code>duration</code> are finite, non-negative seconds.
-<code>duration=0</code> returns an empty array. A requested <code>sample_rate</code> must be
-positive; invalid options raise <code>SoundRsError(code="usage")</code> before file access.
+<code>duration=0</code> and an <code>offset</code> at or past the end both return an empty
+<code>(0, channels)</code> array (after optional channel folding/resampling), not an error or a
+stale frame. A valid zero-frame WAV written by <code>write</code> loads back as
+<code>(0, channels)</code>. A requested <code>sample_rate</code> must be positive; invalid
+options raise <code>SoundRsError(code="usage")</code> before file access.
 <code>mono=True</code> averages channels before resampling.</p>
 
 <h2 id="load-many">load_many</h2>
@@ -117,7 +120,9 @@ positive; invalid options raise <code>SoundRsError(code="usage")</code> before f
                    on_error: str = <span class="tok-str">&quot;raise&quot;</span>)
     -&gt; list[tuple[numpy.ndarray, int] | <span class="tok-key">None</span>]</code></pre>
 <p>Decodes in parallel with a Rayon pool, releasing the GIL. Order matches <code>paths</code>.
-<code>threads=None</code> or <code>threads=0</code> uses the automatic worker count. With
+Pass a sequence of paths: a bare path string raises a clear <code>TypeError</code> instead of
+being iterated into characters. <code>threads=None</code> or <code>threads=0</code> uses the
+automatic worker count and the shared pool; a single path skips pool setup. With
 <code>on_error="raise"</code> the first failure in input order raises; with
 <code>on_error="skip"</code> that slot is <code>None</code> and the rest of the batch still
 decodes. Any other value raises <code>SoundRsError(code="usage")</code> before decoding. A
@@ -200,9 +205,10 @@ print(clip.shape)                          <span class="tok-com"># (frame count,
 lets a 1D mono clip join a <code>(frames, 1)</code> array. The result is 1D only when every
 input is 1D, otherwise 2D <code>(sum of frames, channels)</code>. It is a new array; inputs
 are never modified.</p>
-<p>An empty sequence or mismatched channel counts raise
-<code>SoundRsError(code="usage")</code>, as do non-finite samples. Empty clips are allowed and
-contribute zero frames.</p>
+<p>Pass a sequence such as a list or tuple: passing a single NumPy array (any shape) raises
+<code>SoundRsError(code="usage")</code> instead of iterating its rows. An empty sequence or
+mismatched channel counts also raise <code>usage</code>, as do non-finite samples. Empty clips
+are allowed and contribute zero frames.</p>
 <pre data-lang=""><code>intro = sound_rs.fade(sound_rs.trim(audio, <span class="tok-num">0</span>, rate), <span class="tok-num">0</span>, rate // <span class="tok-num">4</span>)
 outro = sound_rs.fade(sound_rs.trim(audio, <span class="tok-num">2</span> * rate, <span class="tok-num">3</span> * rate), rate // <span class="tok-num">4</span>, rate)
 clip = sound_rs.join([intro, outro])</code></pre>
@@ -231,9 +237,10 @@ shape; negative lengths, overlapping fades and non-finite input raise
 <h2 id="normalize">normalize</h2>
 <pre data-lang=""><code>sound_rs.normalize(audio, target_peak: float = <span class="tok-num">1.0</span>) -&gt; numpy.ndarray</code></pre>
 <p>Scales the whole array by one factor so its largest absolute sample equals
-<code>target_peak</code> (linear amplitude, default <code>1.0</code>; values above 1 exceed
-full scale). Returns a new array with the same shape. Silent input (peak 0) and empty input
-are returned unchanged as a copy — normalization never divides by zero.</p>
+<code>target_peak</code> within float32 rounding (linear amplitude, default <code>1.0</code>;
+values above 1 exceed full scale). Returns a new array with the same shape. Silent input
+(peak 0) and empty input are returned unchanged as a copy — normalization never divides by
+zero.</p>
 <p><code>target_peak</code> must be finite and positive in the float32 range; invalid targets
 and non-finite input raise <code>SoundRsError(code="usage")</code>. Typical practice is a
 target just below full scale, such as <code>0.9</code> or roughly
@@ -243,9 +250,9 @@ target just below full scale, such as <code>0.9</code> or roughly
 <h2 id="peak">peak</h2>
 <pre data-lang=""><code>sound_rs.peak(audio) -&gt; float</code></pre>
 <p>Returns the maximum absolute sample across every frame and channel as a Python float
-(<code>0.0</code> for empty audio). Finite input is required; NaN or infinity raises
-<code>SoundRsError(code="usage")</code>. This is a peak sample magnitude, not dBFS: convert
-with <code>20 * log10(peak)</code> if needed.</p>
+(<code>0.0</code> for empty audio), preserving the exact float32 sample value. Finite input
+is required; NaN or infinity raises <code>SoundRsError(code="usage")</code>. This is a peak
+sample magnitude, not dBFS: convert with <code>20 * log10(peak)</code> if needed.</p>
 <pre data-lang=""><code><span class="tok-key">import</span> math
 <span class="tok-key">import</span> sound_rs
 
@@ -255,9 +262,9 @@ print(level, <span class="tok-num">20</span> * math.log10(level) <span class="to
 <pre data-lang=""><code>sound_rs.rms(audio) -&gt; float</code></pre>
 <p>Returns the root mean square of all samples across every frame and channel,
 <code>sqrt(mean(sample²))</code>, accumulated in f64 for stability and returned as a Python
-float. Empty audio and silence return <code>0.0</code>. Non-finite input raises
-<code>SoundRsError(code="usage")</code>. RMS is an aggregate across channels, not a loudness
-standard (LUFS) and not a per-channel array.</p>
+float with f64 precision (not rounded back through float32). Empty audio and silence return
+<code>0.0</code>. Non-finite input raises <code>SoundRsError(code="usage")</code>. RMS is an
+aggregate across channels, not a loudness standard (LUFS) and not a per-channel array.</p>
 <pre data-lang=""><code>print(sound_rs.rms(audio))</code></pre>
 <h2 id="list-devices">list_devices</h2>
 <pre data-lang=""><code>sound_rs.list_devices() -&gt; list[tuple[int, str, bool]]</code></pre>
@@ -295,11 +302,12 @@ there is no microphone or the OS denies access.</p>
   <tr><td class="num">channels</td><td>int</td><td>Output channel count; AAC is primed so this is known before the first read</td></tr>
   <tr><td class="num">duration</td><td>float | None</td><td>Container duration when available</td></tr>
   <tr><td class="num">block_frames</td><td>int</td><td>Default block size used by iteration and <code>read()</code></td></tr>
-  <tr><td class="num">read(frames=None)</td><td>ndarray</td><td>Up to <code>frames</code>; empty <code>(0, channels)</code> at EOF</td></tr>
+  <tr><td class="num">read(frames=None)</td><td>ndarray</td><td>Up to <code>frames</code>; empty <code>(0, channels)</code> at EOF; an oversized request that overflows the sample count raises <code>usage</code> and leaves the decoder usable</td></tr>
   <tr><td class="num">close()</td><td>None</td><td>Releases the decoder; later reads raise <code>usage</code></td></tr>
 </table>
-<p>Iteration returns blocks until EOF. The object is a context manager. For AAC-in-MP4,
-the streaming path can trim tail padding that a whole-file <code>load</code> may retain.</p>
+<p>Iteration returns blocks until EOF. The object is a context manager. A valid zero-frame
+file yields no blocks. For AAC-in-MP4, the streaming path can trim tail padding that a
+whole-file <code>load</code> may retain.</p>
 <pre data-lang=""><code><span class="tok-key">with</span> sound_rs.Decoder(<span class="tok-str">&quot;long.flac&quot;</span>, block_frames=<span class="tok-num">4800</span>, sample_rate=<span class="tok-num">16000</span>, mono=<span class="tok-key">True</span>) <span class="tok-key">as</span> d:
     <span class="tok-key">for</span> block <span class="tok-key">in</span> d:
         process(block)          <span class="tok-com"># (4800, 1) float32 until the final partial block</span></code></pre>
@@ -370,7 +378,7 @@ the input and prepares it for the device, then returns while playback continues.
   <aside class="toc"><h2>On this page</h2><a href="#module">Module</a><a href="#play-audio">play_audio</a><a href="#is-supported-format">is_supported_format</a><a href="#get-audio-info">get_audio_info</a><a href="#probe">probe</a><a href="#load">load</a><a href="#load-many">load_many</a><a href="#play-array">play_array</a><a href="#play-sine-wave">play_sine_wave</a><a href="#cli">cli</a><a href="#write">write</a><a href="#write-bytes">write_bytes</a><a href="#load-bytes">load_bytes</a><a href="#trim">trim</a><a href="#join">join</a><a href="#gain">gain</a><a href="#fade">fade</a><a href="#normalize">normalize</a><a href="#peak">peak</a><a href="#rms">rms</a><a href="#list-devices">list_devices</a><a href="#recorder">Recorder</a><a href="#list-input-devices">list_input_devices</a><a href="#decoder">Decoder</a><a href="#player">Player</a><a href="#exceptions">Exceptions</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.9.0 — MIT</span>
+  <span>sound_rs v0.9.1 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

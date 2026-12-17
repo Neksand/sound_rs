@@ -72,7 +72,7 @@ Decodes to float32 with shape `(frames, channels)`, returning the array and rate
 
 Raises `SoundRsError` for an unreadable file or when the build has no NumPy support.
 
-`offset` and `duration` are finite, non-negative seconds. `duration=0` returns an empty array. A requested `sample_rate` must be positive; invalid options raise `SoundRsError(code="usage")` before file access. `mono=True` averages channels before resampling.
+`offset` and `duration` are finite, non-negative seconds. `duration=0` and an `offset` at or past the end both return an empty `(0, channels)` array (after optional channel folding/resampling), not an error or a stale frame. A valid zero-frame WAV written by `write` loads back as `(0, channels)`. A requested `sample_rate` must be positive; invalid options raise `SoundRsError(code="usage")` before file access. `mono=True` averages channels before resampling.
 
 ## load_many
 
@@ -83,7 +83,7 @@ sound_rs.load_many(paths: Sequence[str | os.PathLike[str]], threads: int | None 
     -> list[tuple[numpy.ndarray, int] | None]
 ```
 
-Decodes in parallel with a Rayon pool, releasing the GIL. Order matches `paths`. `threads=None` or `threads=0` uses the automatic worker count. With `on_error="raise"` the first failure in input order raises; with `on_error="skip"` that slot is `None` and the rest of the batch still decodes. Any other value raises `SoundRsError(code="usage")` before decoding. A requested sample rate must be positive, including for an empty batch. Optional rate and mono conversion apply to every file; the whole batch is retained in memory.
+Decodes in parallel with a Rayon pool, releasing the GIL. Order matches `paths`. Pass a sequence of paths: a bare path string raises a clear `TypeError` instead of being iterated into characters. `threads=None` or `threads=0` uses the automatic worker count and the shared pool; a single path skips pool setup. With `on_error="raise"` the first failure in input order raises; with `on_error="skip"` that slot is `None` and the rest of the batch still decodes. Any other value raises `SoundRsError(code="usage")` before decoding. A requested sample rate must be positive, including for an empty batch. Optional rate and mono conversion apply to every file; the whole batch is retained in memory.
 
 ```
 clips = sound_rs.load_many(["a.flac", "b.flac"], threads=2, on_error="skip")
@@ -183,7 +183,7 @@ sound_rs.join(arrays: Sequence[numpy.ndarray]) -> numpy.ndarray
 
 Concatenates float32 arrays in order. Each input is 1D mono or 2D `(frames, channels)`; every input must have the same channel count, which is what lets a 1D mono clip join a `(frames, 1)` array. The result is 1D only when every input is 1D, otherwise 2D `(sum of frames, channels)`. It is a new array; inputs are never modified.
 
-An empty sequence or mismatched channel counts raise `SoundRsError(code="usage")`, as do non-finite samples. Empty clips are allowed and contribute zero frames.
+Pass a sequence such as a list or tuple: passing a single NumPy array (any shape) raises `SoundRsError(code="usage")` instead of iterating its rows. An empty sequence or mismatched channel counts also raise `usage`, as do non-finite samples. Empty clips are allowed and contribute zero frames.
 
 ```
 intro = sound_rs.fade(sound_rs.trim(audio, 0, rate), 0, rate // 4)
@@ -226,7 +226,7 @@ clip = sound_rs.fade(audio, int(0.5 * rate), int(2 * rate))
 sound_rs.normalize(audio, target_peak: float = 1.0) -> numpy.ndarray
 ```
 
-Scales the whole array by one factor so its largest absolute sample equals `target_peak` (linear amplitude, default `1.0`; values above 1 exceed full scale). Returns a new array with the same shape. Silent input (peak 0) and empty input are returned unchanged as a copy — normalization never divides by zero.
+Scales the whole array by one factor so its largest absolute sample equals `target_peak` within float32 rounding (linear amplitude, default `1.0`; values above 1 exceed full scale). Returns a new array with the same shape. Silent input (peak 0) and empty input are returned unchanged as a copy — normalization never divides by zero.
 
 `target_peak` must be finite and positive in the float32 range; invalid targets and non-finite input raise `SoundRsError(code="usage")`. Typical practice is a target just below full scale, such as `0.9` or roughly `10 ** (-1 / 20)` for −1 dBFS.
 
@@ -241,7 +241,7 @@ assert abs(sound_rs.peak(normalized) - 0.9) < 1e-6
 sound_rs.peak(audio) -> float
 ```
 
-Returns the maximum absolute sample across every frame and channel as a Python float (`0.0` for empty audio). Finite input is required; NaN or infinity raises `SoundRsError(code="usage")`. This is a peak sample magnitude, not dBFS: convert with `20 * log10(peak)` if needed.
+Returns the maximum absolute sample across every frame and channel as a Python float (`0.0` for empty audio), preserving the exact float32 sample value. Finite input is required; NaN or infinity raises `SoundRsError(code="usage")`. This is a peak sample magnitude, not dBFS: convert with `20 * log10(peak)` if needed.
 
 ```
 import math
@@ -257,7 +257,7 @@ print(level, 20 * math.log10(level) if level else "-inf")
 sound_rs.rms(audio) -> float
 ```
 
-Returns the root mean square of all samples across every frame and channel, `sqrt(mean(sample²))`, accumulated in f64 for stability and returned as a Python float. Empty audio and silence return `0.0`. Non-finite input raises `SoundRsError(code="usage")`. RMS is an aggregate across channels, not a loudness standard (LUFS) and not a per-channel array.
+Returns the root mean square of all samples across every frame and channel, `sqrt(mean(sample²))`, accumulated in f64 for stability and returned as a Python float with f64 precision (not rounded back through float32). Empty audio and silence return `0.0`. Non-finite input raises `SoundRsError(code="usage")`. RMS is an aggregate across channels, not a loudness standard (LUFS) and not a per-channel array.
 
 ```
 print(sound_rs.rms(audio))
@@ -310,10 +310,10 @@ Incremental decoder for files larger than memory. Returns float32 `(frames, chan
 | channels | int | Output channel count; AAC is primed so this is known before the first read |
 | duration | float \| None | Container duration when available |
 | block_frames | int | Default block size used by iteration and  read() |
-| read(frames=None) | ndarray | Up to  frames ; empty  (0, channels)  at EOF |
+| read(frames=None) | ndarray | Up to  frames ; empty  (0, channels)  at EOF; an oversized request that overflows the sample count raises  usage  and leaves the decoder usable |
 | close() | None | Releases the decoder; later reads raise  usage |
 
-Iteration returns blocks until EOF. The object is a context manager. For AAC-in-MP4, the streaming path can trim tail padding that a whole-file `load` may retain.
+Iteration returns blocks until EOF. The object is a context manager. A valid zero-frame file yields no blocks. For AAC-in-MP4, the streaming path can trim tail padding that a whole-file `load` may retain.
 
 ```
 with sound_rs.Decoder("long.flac", block_frames=4800, sample_rate=16000, mono=True) as d:

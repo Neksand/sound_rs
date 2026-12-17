@@ -399,6 +399,25 @@ pub(crate) fn decode_with_options(path: &str, options: LoadOptions) -> Result<Au
 fn decode_range(path: &str, offset: f64, duration: Option<f64>) -> Result<Audio, String> {
     let mut stream = Stream::open(path)?;
     if offset > 0.0 {
+        let requested = (offset * stream.sample_rate as f64).round();
+        let past_known_end = stream
+            .trim_frames
+            .is_some_and(|frames| requested >= frames as f64);
+        if past_known_end || !requested.is_finite() || requested > i64::MAX as f64 {
+            // Seeking is intentionally clamped to the last playable frame, so
+            // an offset at/past the end must return an empty window here
+            // instead of decoding that final frame.
+            let channels = if stream.channels == 0 {
+                sniff_spec(path)?.1
+            } else {
+                stream.channels
+            };
+            return Ok(Audio {
+                sample_rate: stream.sample_rate,
+                channels,
+                samples: Vec::new(),
+            });
+        }
         stream.seek(offset)?;
     }
 
@@ -564,6 +583,15 @@ fn decode_format(
     }
 
     if samples.is_empty() {
+        // A valid zero-frame file (for example a 44-byte WAV written from an
+        // empty edited array) is not corrupt: return its declared layout.
+        if n_frames == Some(0) {
+            return Ok(Audio {
+                sample_rate: sample_rate.ok_or("Unknown sample rate")?,
+                channels: channels.ok_or("Unknown channel layout")?,
+                samples: Vec::new(),
+            });
+        }
         return Err(format!("No audio data decoded from '{label}'"));
     }
 
@@ -1105,6 +1133,59 @@ mod tests {
     fn resample_all_is_identity_at_same_rate() {
         let input = vec![0.1f32, 0.2, 0.3];
         assert_eq!(resample_all(&input, 44_100, 44_100, 1).unwrap(), input);
+    }
+
+    #[test]
+    fn decode_range_at_or_past_the_end_is_empty() {
+        let wav = format!("{}/tests/fixtures/tone.wav", env!("CARGO_MANIFEST_DIR"));
+        let m4a = format!("{}/tests/fixtures/tone.m4a", env!("CARGO_MANIFEST_DIR"));
+        for path in [&wav, &m4a] {
+            let info = details(path).unwrap();
+            let duration = info.duration_seconds.unwrap();
+            for offset in [duration, duration + 0.5, 999.0] {
+                let audio = decode_with_options(
+                    path,
+                    LoadOptions {
+                        offset,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                assert_eq!(
+                    (audio.sample_rate, audio.channels),
+                    (info.sample_rate, info.channels),
+                    "offset {offset} on {path}"
+                );
+                assert!(audio.samples.is_empty(), "offset {offset} on {path}");
+            }
+        }
+        let resampled = decode_with_options(
+            &wav,
+            LoadOptions {
+                offset: 999.0,
+                sample_rate: Some(16_000),
+                mono: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!((resampled.sample_rate, resampled.channels), (16_000, 1));
+        assert!(resampled.samples.is_empty());
+    }
+
+    #[test]
+    fn zero_frame_wav_decodes_as_empty_with_its_layout() {
+        let bytes =
+            crate::writer::wav_bytes(&[], 2, 44_100, crate::writer::Subtype::Pcm16).unwrap();
+        let audio = decode_bytes(&bytes).unwrap();
+        assert_eq!((audio.sample_rate, audio.channels), (44_100, 2));
+        assert!(audio.samples.is_empty());
+
+        let bytes =
+            crate::writer::wav_bytes(&[], 1, 8_000, crate::writer::Subtype::Float32).unwrap();
+        let audio = decode_bytes(&bytes).unwrap();
+        assert_eq!((audio.sample_rate, audio.channels), (8_000, 1));
+        assert!(audio.samples.is_empty());
     }
 
     #[test]

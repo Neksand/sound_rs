@@ -41,6 +41,8 @@ def rust_api(root):
     names = {name.split("::")[-1] for name in re.findall(r"wrap_pyfunction!\(\s*([\w:]+)", module)}
     names.update(name.split("::")[-1] for name in re.findall(r"\.add_class::<([\w:]+)>", module))
     names.update(re.findall(r'\bm\.add\(\s*"([\w]+)"', module))
+    # `__all__` is export metadata already mirrored by the stub's __all__ assignment.
+    names.discard("__all__")
     classes = {}
     for path in sorted((root / "src").glob("*.rs")):
         source = path.read_text(encoding="utf-8")

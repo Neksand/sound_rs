@@ -68,7 +68,9 @@ def load(
 
     `sample_rate` resamples, `mono` folds to one channel, `offset` and
     `duration` (seconds) decode only that window. Times must be finite and
-    non-negative; a requested sample rate must be positive.
+    non-negative; a requested sample rate must be positive. `duration=0` or an
+    `offset` at/past the end returns an empty `(0, channels)` array; a valid
+    zero-frame WAV also loads as empty.
     """
 
 def write(
@@ -112,9 +114,10 @@ def trim(
 def join(arrays: Sequence[npt.NDArray[np.float32]]) -> npt.NDArray[np.float32]:
     """Concatenate clips in order. All arrays must have the same channel count.
 
-    The result is 1D only when every input is 1D; otherwise it is 2D
-    `(frames, channels)`. An empty sequence raises SoundRsError(code="usage").
-    Inputs are never modified.
+    Pass a sequence of arrays (list or tuple); a single ndarray raises
+    SoundRsError(code="usage") instead of iterating its rows. The result is 1D
+    only when every input is 1D; otherwise it is 2D `(frames, channels)`. An
+    empty sequence raises SoundRsError(code="usage"). Inputs are never modified.
     """
 
 def gain(audio: npt.NDArray[np.float32], db: float) -> npt.NDArray[np.float32]:
@@ -140,18 +143,25 @@ def normalize(
     audio: npt.NDArray[np.float32],
     target_peak: float = 1.0,
 ) -> npt.NDArray[np.float32]:
-    """Scale the audio so its absolute peak equals `target_peak` (linear amplitude).
+    """Scale the audio so its absolute peak equals `target_peak` within float32 rounding.
 
-    `target_peak` must be finite and positive in the float32 range. Silent or
-    empty input is returned unchanged as a new array. Returns a new array with
-    the same shape.
+    `target_peak` is a linear amplitude that must be finite and positive in the
+    float32 range. Silent or empty input is returned unchanged as a new array.
+    Returns a new array with the same shape.
     """
 
 def peak(audio: npt.NDArray[np.float32]) -> float:
-    """Maximum absolute sample across every frame and channel; 0.0 for empty audio."""
+    """Maximum absolute sample across every frame and channel; 0.0 for empty audio.
+
+    Returned as a Python float preserving the exact float32 sample magnitude.
+    """
 
 def rms(audio: npt.NDArray[np.float32]) -> float:
-    """Root mean square over every frame and channel, accumulated in f64; 0.0 for empty audio."""
+    """Root mean square over every frame and channel, accumulated in f64.
+
+    Returns the f64 result as a Python float (not rounded through float32);
+    0.0 for empty audio.
+    """
 
 def load_many(
     paths: Sequence[_Path],
@@ -162,8 +172,9 @@ def load_many(
 ) -> List[Optional[Tuple[npt.NDArray[np.float32], int]]]:
     """Decode several files in parallel, in the order given.
 
-    `on_error="raise"` raises for the first file that fails; `"skip"` puts
-    `None` in that slot instead.
+    Pass a sequence of paths; a bare path string raises TypeError. `threads=None`
+    or 0 uses the shared automatic pool. `on_error="raise"` raises for the first
+    file that fails; `"skip"` puts `None` in that slot instead.
     """
 
 def play_array(
@@ -235,7 +246,11 @@ class Decoder:
     @property
     def block_frames(self) -> int: ...
     def read(self, frames: Optional[int] = None) -> npt.NDArray[np.float32]:
-        """Read up to `frames` frames; returns an empty block at EOF."""
+        """Read up to `frames` frames; returns an empty block at EOF.
+
+        An oversized request that overflows the sample count raises
+        SoundRsError(code="usage") and leaves the decoder usable.
+        """
     def close(self) -> None: ...
     def __iter__(self) -> Decoder: ...
     def __next__(self) -> npt.NDArray[np.float32]: ...

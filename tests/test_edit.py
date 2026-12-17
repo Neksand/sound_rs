@@ -1,5 +1,6 @@
 """Frame-first editing and level-analysis API tests; no audio device needed."""
 
+import math
 import pathlib
 import tempfile
 import unittest
@@ -39,6 +40,14 @@ class EditTests(unittest.TestCase):
         trimmed = sound_rs.trim(strided, 1, 3)
         self.assertEqual(trimmed.shape, (2, 2))
         np.testing.assert_array_equal(trimmed, strided[1:3])
+
+        readonly = stereo.copy()
+        readonly.flags.writeable = False
+        np.testing.assert_array_equal(sound_rs.trim(readonly, 1, 4), stereo[1:4])
+        np.testing.assert_array_equal(sound_rs.trim(stereo[::-1], 1, 3), stereo[::-1][1:3])
+        np.testing.assert_array_equal(
+            sound_rs.trim(np.asfortranarray(stereo), 1, 4), stereo[1:4]
+        )
 
     def test_trim_cuts_frames_with_defaults_and_empty_ranges(self):
         stereo = np.arange(12, dtype=np.float32).reshape(6, 2)
@@ -80,6 +89,10 @@ class EditTests(unittest.TestCase):
         self.assert_code("usage", sound_rs.join, [])
         self.assert_code("usage", sound_rs.join, [stereo, a])
         self.assert_code("usage", sound_rs.join, [stereo, np.ones((2, 3), dtype=np.float32)])
+        # A bare ndarray is iterable; reject it instead of silently flattening rows.
+        self.assert_code("usage", sound_rs.join, np.ones(3, dtype=np.float32))
+        self.assert_code("usage", sound_rs.join, stereo)
+        self.assert_code("usage", sound_rs.join, np.ones((2, 2, 2), dtype=np.float32))
         original = a.copy()
         sound_rs.join([a, b])
         np.testing.assert_array_equal(a, original)
@@ -141,8 +154,14 @@ class EditTests(unittest.TestCase):
         self.assertEqual(sound_rs.rms(np.zeros((0, 2), dtype=np.float32)), 0.0)
         self.assertEqual(sound_rs.peak(np.zeros(3, dtype=np.float32)), 0.0)
         self.assertEqual(sound_rs.rms(np.zeros(3, dtype=np.float32)), 0.0)
-        # RMS accumulates in f64 so 1e30 samples do not overflow to inf.
+        # RMS accumulates and returns f64 so 1e30 samples do not overflow to inf.
         self.assertAlmostEqual(sound_rs.rms(np.array([1e30, -1e30], dtype=np.float32)), 1e30, delta=1e24)
+        # 3-4-5 triangle: RMS = sqrt(12.5), kept to f64 precision rather than f32.
+        self.assertAlmostEqual(
+            sound_rs.rms(np.array([3.0, -4.0], dtype=np.float32)),
+            math.sqrt(12.5),
+            places=14,
+        )
 
     def test_rejects_float64_and_non_finite_samples(self):
         mono = np.ones(4, dtype=np.float32)

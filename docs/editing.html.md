@@ -41,7 +41,7 @@ print(intro.shape, answer.shape)
 
 ## join
 
-`join([clip_a, clip_b, ...])` concatenates clips in order. All inputs must have the same channel count; a 1D mono clip and a `(frames, 1)` array share channel count 1. The result is 1D only when every input is 1D, otherwise 2D `(total_frames, channels)`.
+`join([clip_a, clip_b, ...])` concatenates clips in order. All inputs must have the same channel count; a 1D mono clip and a `(frames, 1)` array share channel count 1. The result is 1D only when every input is 1D, otherwise 2D `(total_frames, channels)`. Pass a sequence (list or tuple); a bare NumPy array raises `usage` rather than flattening its rows.
 
 ```
 intro = sound_rs.fade(intro, int(0.3 * rate), int(0.5 * rate))
@@ -68,7 +68,7 @@ faded = sound_rs.fade(episode, int(0.25 * rate), int(1.0 * rate))
 
 ## normalize
 
-`normalize(audio, target_peak=1.0)` scales by one factor so the largest absolute sample equals `target_peak` (linear amplitude). Silent audio has peak 0 and is returned unchanged as a copy; no division by zero occurs. The default target is full scale 1.0; `0.9` leaves headroom and `10 ** (-1 / 20)` is −1 dBFS. `target_peak` must be finite and positive in the float32 range.
+`normalize(audio, target_peak=1.0)` scales by one factor so the largest absolute sample equals `target_peak` within float32 rounding (linear amplitude). Silent audio has peak 0 and is returned unchanged as a copy; no division by zero occurs. The default target is full scale 1.0; `0.9` leaves headroom and `10 ** (-1 / 20)` is −1 dBFS. `target_peak` must be finite and positive in the float32 range.
 
 ```
 balanced = sound_rs.normalize(episode, 0.9)
@@ -76,7 +76,7 @@ balanced = sound_rs.normalize(episode, 0.9)
 
 ## peak and rms
 
-`peak(audio)` returns the maximum absolute sample across every frame and channel; `rms(audio)` returns `sqrt(mean(sample²))` over all samples, accumulated in f64 for stability. Both return a Python float, `0.0` for empty audio, and raise `usage` for non-finite input. They are sample level measurements, not a loudness standard (LUFS) and not per-channel arrays.
+`peak(audio)` returns the maximum absolute sample across every frame and channel, preserving the exact float32 sample value; `rms(audio)` returns `sqrt(mean(sample²))` over all samples, accumulated in f64 and returned with f64 precision (not rounded back to float32). Both return a Python float, `0.0` for empty audio, and raise `usage` for non-finite input. They are sample level measurements, not a loudness standard (LUFS) and not per-channel arrays.
 
 ```
 import math

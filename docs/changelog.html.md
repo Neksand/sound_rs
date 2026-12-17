@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.1
+
+- Fixed `load(offset=...)` at or past the end returning one stale frame; it now returns an empty `(0, channels)` array, preserving optional mono/resampling and channel count. Valid zero-frame WAVs written by `write` now load and `load_bytes` back as empty instead of failing with `format`; `Decoder` yields no blocks for them.
+
+- `join` rejects a single NumPy array (any dtype/ndim) with `usage` instead of iterating its rows; `load_many("file")` raises a clear `TypeError` telling callers to wrap the path in a list. An oversized `Decoder.read()` request now reports `usage` (was `format`) and leaves the decoder usable.
+
+- MCP `audio_info` now returns `codec`, `bit_depth`, `frames` and nullable `duration_seconds`, matching `probe()` and `soundrs info --json`.
+
+- Precision: `peak` and `rms` return f64 Python floats (RMS is no longer rounded through float32); fade frame factors are computed in f64.
+
+- Speed and memory: contiguous NumPy inputs copy with a single memcpy; unary edits operate in the owned buffer (one fewer allocation/copy), trimming shrinks oversized backing buffers; `load_many` reuses Rayon's global pool and skips pool setup for one file.
+
+- Agent/developer comfort: module docstring and `__all__` are exposed at runtime; API docs, stubs and the [0.9.1 report](https://github.com/Neksand/sound_rs/blob/master/docs/reports/0.9.1-report.md) document the edge contracts. Tests: 110 Rust, 74 Python.
+
 ## 0.9.0
 
 - New frame-first editing and level helpers on float32 arrays: `trim`, `join`, `gain` (amplitude dB, `10 ** (db / 20)`), `fade` (linear, exact endpoints), `normalize` (linear target peak), `peak` and `rms` (f64 accumulation).

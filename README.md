@@ -25,12 +25,14 @@ Works with Python 3.10+ (one stable-ABI wheel per platform).
 **Documentation:** [neksand.github.io/sound_rs](https://neksand.github.io/sound_rs/) — guides,
 API reference, CLI, benchmark methodology and [migration recipes](https://neksand.github.io/sound_rs/migration.html).
 
-**Latest release:** [0.9.0](https://github.com/Neksand/sound_rs/releases/tag/v0.9.0) — frame-first editing and
-level analysis: `trim`, `join`, `gain` (dB), `fade`, `normalize`, `peak` and `rms` with explicit
-frame units, new-array ownership and finite-input validation.
-[0.8.2](https://github.com/Neksand/sound_rs/releases/tag/v0.8.2) updated `serde_json` for December 2026 RustSec
-advisories; [0.8.1](https://github.com/Neksand/sound_rs/releases/tag/v0.8.1) refreshed the README and docs;
-[0.8.0](https://github.com/Neksand/sound_rs/releases/tag/v0.8.0) added Opus in Ogg and WebM.
+**Latest release:** [0.9.1](https://github.com/Neksand/sound_rs/releases/tag/v0.9.1) — edge-case fixes
+(`load(offset=...)` at/past the end, zero-frame WAV round-trip, `join`/`load_many` argument
+guards, richer MCP metadata), f64 level precision, and faster in-place editing, contiguous
+NumPy copies and `load_many` pool reuse. [0.9.0](https://github.com/Neksand/sound_rs/releases/tag/v0.9.0)
+added frame-first editing and levels: `trim`, `join`, `gain` (dB), `fade`, `normalize`, `peak`
+and `rms`. [0.8.2](https://github.com/Neksand/sound_rs/releases/tag/v0.8.2) updated `serde_json`
+for December 2026 RustSec advisories; [0.8.0](https://github.com/Neksand/sound_rs/releases/tag/v0.8.0)
+added Opus in Ogg and WebM.
 For coding agents: [llms.txt](https://neksand.github.io/sound_rs/llms.txt) and [AGENTS.md](https://github.com/Neksand/sound_rs/blob/master/AGENTS.md).
 
 ---
