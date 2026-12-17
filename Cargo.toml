@@ -2,6 +2,18 @@
 name = "sound_rs"
 version = "0.9.4"
 edition = "2021"
+description = "Fast Rust audio for Python — play, stream, decode, record, edit and write MP3, FLAC, WAV, M4A and Opus without ffmpeg. PyO3 bindings (Python package on PyPI)."
+license = "MIT"
+repository = "https://github.com/Neksand/sound_rs"
+homepage = "https://neksand.github.io/sound_rs/"
+documentation = "https://neksand.github.io/sound_rs/"
+readme = "README.md"
+keywords = ["audio", "pyo3", "python", "playback", "dsp"]
+categories = ["multimedia::audio", "api-bindings"]
+include = ["src/**", "Cargo.toml", "README.md", "LICENSE", "sound_rs.pyi"]
+
+[package.metadata.docs.rs]
+features = ["pyo3/extension-module"]
 
 [lib]
 name = "sound_rs"
