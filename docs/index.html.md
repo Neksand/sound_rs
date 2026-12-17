@@ -49,7 +49,7 @@ If you need multitrack mixing, effects or MP3/FLAC export, pydub with ffmpeg is 
 
 - **Metadata** from the container header when complete, with decoding as a fallback.
 
-- **CLI and agents**: `soundrs info --json`, `soundrs convert` and an MCP stdio server.
+- **CLI and agents**: `soundrs info --json`, `soundrs convert`, `soundrs edit` (trim/gain/fade/normalize) and an MCP stdio server with `audio_info`, `convert` and `edit_audio`.
 
 - **Typed**: ships `sound_rs.pyi` and `py.typed`, so editors autocomplete every call.
 

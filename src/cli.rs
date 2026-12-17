@@ -7,6 +7,7 @@
 use pyo3::prelude::*;
 
 use crate::audio;
+use crate::edit;
 use crate::player::Player;
 use crate::writer;
 
@@ -22,6 +23,7 @@ Usage
   soundrs play <file> [--device <name>] [--volume <0-4>]
   soundrs info <file> [--json]
   soundrs convert <input> <output.wav> [--subtype pcm16|pcm24|float32]
+  soundrs edit <input> <output.wav> [edit options]
   soundrs devices
   soundrs docs
   soundrs mcp
@@ -37,9 +39,17 @@ Commands
            --json            one line of JSON instead of the human output
   convert  Decode any supported file and write it as WAV.
            --subtype pcm16|pcm24|float32   sample format, default pcm16
+  edit     Trim, gain, fade and normalize, then write WAV.
+           --start <s> --end <s>            trim window in seconds (end defaults to file end)
+           --gain <db>                      amplitude gain in dB (10 ** (db / 20))
+           --fade-in <s> --fade-out <s>     linear fades in seconds
+           --normalize <peak>               scale absolute peak to this linear amplitude
+           --subtype pcm16|pcm24|float32    sample format, default pcm16
+           --json                           print one JSON summary line
+           Order: trim, gain, fade, normalize.
   devices  Output devices, one per line.
   docs     Print the documentation link.
-  mcp      Run the Model Context Protocol stdio server (audio_info, convert).
+  mcp      Run the Model Context Protocol stdio server (audio_info, convert, edit_audio).
 
 Links
   Documentation  {docs}
@@ -61,6 +71,13 @@ pub(crate) enum Command {
         input: String,
         output: String,
         subtype: writer::Subtype,
+    },
+    Edit {
+        input: String,
+        output: String,
+        subtype: writer::Subtype,
+        options: edit::FileEditOptions,
+        json: bool,
     },
     Play {
         path: String,
@@ -127,6 +144,10 @@ pub(crate) fn parse(args: &[String]) -> Command {
                 subtype,
             }
         }
+        "edit" => match parse_edit(args) {
+            Ok(command) => command,
+            Err(message) => Command::Fail(message),
+        },
         "play" => {
             let Some(path) = args.get(1).filter(|p| !p.starts_with("--")) else {
                 return Command::Fail("play needs a file path".to_string());
@@ -161,6 +182,111 @@ pub(crate) fn parse(args: &[String]) -> Command {
         }
         other => Command::Fail(format!("unknown command '{other}'")),
     }
+}
+
+fn option_value<'a>(args: &'a [String], index: usize, name: &str) -> Result<&'a str, String> {
+    args.get(index + 1)
+        .map(String::as_str)
+        .ok_or_else(|| format!("{name} needs a value"))
+}
+
+fn parse_nonneg(raw: &str, option: &str) -> Result<f64, String> {
+    match raw.parse::<f64>() {
+        Ok(value) if value.is_finite() && value >= 0.0 => Ok(value),
+        _ => Err(format!("{option} needs a finite non-negative number")),
+    }
+}
+
+fn parse_finite(raw: &str, option: &str) -> Result<f64, String> {
+    match raw.parse::<f64>() {
+        Ok(value) if value.is_finite() => Ok(value),
+        _ => Err(format!("{option} needs a finite number")),
+    }
+}
+
+fn parse_positive(raw: &str, option: &str) -> Result<f64, String> {
+    match raw.parse::<f64>() {
+        Ok(value) if value.is_finite() && value > 0.0 => Ok(value),
+        _ => Err(format!("{option} needs a finite positive number")),
+    }
+}
+
+fn parse_edit(args: &[String]) -> Result<Command, String> {
+    let missing = || "edit needs an input and an output path".to_string();
+    let input = args
+        .get(1)
+        .filter(|path| !path.starts_with("--"))
+        .ok_or_else(missing)?
+        .clone();
+    let output = args
+        .get(2)
+        .filter(|path| !path.starts_with("--"))
+        .ok_or_else(missing)?
+        .clone();
+    let mut subtype = writer::Subtype::Pcm16;
+    let mut options = edit::FileEditOptions::default();
+    let mut json = false;
+    let mut index = 3;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--subtype" => {
+                subtype = writer::Subtype::parse(Some(option_value(args, index, "--subtype")?))?;
+                index += 2;
+            }
+            "--start" => {
+                options.start_seconds =
+                    parse_nonneg(option_value(args, index, "--start")?, "--start")?;
+                index += 2;
+            }
+            "--end" => {
+                options.end_seconds =
+                    Some(parse_nonneg(option_value(args, index, "--end")?, "--end")?);
+                index += 2;
+            }
+            "--gain" => {
+                options.gain_db = Some(parse_finite(
+                    option_value(args, index, "--gain")?,
+                    "--gain",
+                )?);
+                index += 2;
+            }
+            "--fade-in" => {
+                options.fade_in_seconds =
+                    parse_nonneg(option_value(args, index, "--fade-in")?, "--fade-in")?;
+                index += 2;
+            }
+            "--fade-out" => {
+                options.fade_out_seconds =
+                    parse_nonneg(option_value(args, index, "--fade-out")?, "--fade-out")?;
+                index += 2;
+            }
+            "--normalize" => {
+                options.normalize_peak = Some(parse_positive(
+                    option_value(args, index, "--normalize")?,
+                    "--normalize",
+                )?);
+                index += 2;
+            }
+            "--json" => {
+                json = true;
+                index += 1;
+            }
+            other => return Err(format!("unknown option '{other}'")),
+        }
+    }
+    if options
+        .end_seconds
+        .is_some_and(|end| end < options.start_seconds)
+    {
+        return Err("--end must be greater than or equal to --start".to_string());
+    }
+    Ok(Command::Edit {
+        input,
+        output,
+        subtype,
+        options,
+        json,
+    })
 }
 
 /// Entry point for the `soundrs` console script. The wrapper calls this with no
@@ -259,6 +385,71 @@ fn run(py: Python<'_>, command: Command) -> i32 {
             }
             Err(message) => fail(message),
         },
+        Command::Edit {
+            input,
+            output,
+            subtype,
+            options,
+            json,
+        } => {
+            let mut audio = match py.detach(|| audio::decode(&input)) {
+                Ok(audio) => audio,
+                Err(message) => return fail(message),
+            };
+            let summary = match py.detach(|| {
+                edit::apply_options(
+                    &mut audio.samples,
+                    audio.channels,
+                    audio.sample_rate,
+                    &options,
+                )
+            }) {
+                Ok(summary) => summary,
+                Err(message) => return fail(message),
+            };
+            if let Err(err) = py.detach(|| {
+                writer::write(
+                    &output,
+                    &audio.samples,
+                    audio.channels,
+                    audio.sample_rate,
+                    subtype,
+                )
+            }) {
+                return fail(err.to_string());
+            }
+            let bytes = std::fs::metadata(&output)
+                .map(|meta| meta.len())
+                .unwrap_or(0);
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "input": input,
+                        "output": output,
+                        "subtype": subtype.name(),
+                        "sample_rate": audio.sample_rate,
+                        "channels": audio.channels,
+                        "frames": summary.frames,
+                        "duration_seconds": summary.duration_seconds,
+                        "peak": summary.peak,
+                        "rms": summary.rms,
+                        "bytes": bytes
+                    })
+                );
+            } else {
+                println!(
+                    "wrote {output}: {} frames ({:.3} s), {} Hz, {} ch, peak {:.4}, rms {:.4} ({bytes} bytes)",
+                    summary.frames,
+                    summary.duration_seconds,
+                    audio.sample_rate,
+                    audio.channels,
+                    summary.peak,
+                    summary.rms
+                );
+            }
+            0
+        }
         Command::Play {
             path,
             device,
@@ -433,6 +624,79 @@ mod tests {
         ] {
             match parse(&bad) {
                 Command::Fail(message) => assert!(!message.is_empty()),
+                other => panic!("{bad:?} parsed as {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn edit_parses_defaults_and_full_options() {
+        assert_eq!(
+            parse(&args(&["edit", "a.wav", "b.wav"])),
+            Command::Edit {
+                input: "a.wav".to_string(),
+                output: "b.wav".to_string(),
+                subtype: writer::Subtype::Pcm16,
+                options: crate::edit::FileEditOptions::default(),
+                json: false,
+            }
+        );
+        assert_eq!(
+            parse(&args(&[
+                "edit",
+                "a.mp3",
+                "b.wav",
+                "--subtype",
+                "float32",
+                "--start",
+                "0.5",
+                "--end",
+                "2",
+                "--gain",
+                "-3",
+                "--fade-in",
+                "0.1",
+                "--fade-out",
+                "0.2",
+                "--normalize",
+                "0.9",
+                "--json",
+            ])),
+            Command::Edit {
+                input: "a.mp3".to_string(),
+                output: "b.wav".to_string(),
+                subtype: writer::Subtype::Float32,
+                options: crate::edit::FileEditOptions {
+                    start_seconds: 0.5,
+                    end_seconds: Some(2.0),
+                    gain_db: Some(-3.0),
+                    fade_in_seconds: 0.1,
+                    fade_out_seconds: 0.2,
+                    normalize_peak: Some(0.9),
+                },
+                json: true,
+            }
+        );
+    }
+
+    #[test]
+    fn edit_rejects_bad_arguments() {
+        let bad_cases: &[&[&str]] = &[
+            &["edit"],
+            &["edit", "a.wav"],
+            &["edit", "a.wav", "b.wav", "--start", "-1"],
+            &["edit", "a.wav", "b.wav", "--start", "0.2", "--end", "0.1"],
+            &["edit", "a.wav", "b.wav", "--gain", "NaN"],
+            &["edit", "a.wav", "b.wav", "--gain", "inf"],
+            &["edit", "a.wav", "b.wav", "--normalize", "0"],
+            &["edit", "a.wav", "b.wav", "--fade-in", "-0.1"],
+            &["edit", "a.wav", "b.wav", "--start"],
+            &["edit", "a.wav", "b.wav", "--subtype", "mp3"],
+            &["edit", "a.wav", "b.wav", "--nope"],
+        ];
+        for bad in bad_cases {
+            match parse(&args(bad)) {
+                Command::Fail(message) => assert!(!message.is_empty(), "{bad:?}"),
                 other => panic!("{bad:?} parsed as {other:?}"),
             }
         }

@@ -14,6 +14,7 @@ Usage
   soundrs play <file> [--device <name>] [--volume <0-4>]
   soundrs info <file> [--json]
   soundrs convert <input> <output.wav> [--subtype pcm16|pcm24|float32]
+  soundrs edit <input> <output.wav> [edit options]
   soundrs devices
   soundrs docs
   soundrs mcp
@@ -29,9 +30,17 @@ Commands
            --json            one line of JSON instead of the human output
   convert  Decode any supported file and write it as WAV.
            --subtype pcm16|pcm24|float32   sample format, default pcm16
+  edit     Trim, gain, fade and normalize, then write WAV.
+           --start <s> --end <s>            trim window in seconds (end defaults to file end)
+           --gain <db>                      amplitude gain in dB (10 ** (db / 20))
+           --fade-in <s> --fade-out <s>     linear fades in seconds
+           --normalize <peak>               scale absolute peak to this linear amplitude
+           --subtype pcm16|pcm24|float32    sample format, default pcm16
+           --json                           print one JSON summary line
+           Order: trim, gain, fade, normalize.
   devices  Output devices, one per line.
   docs     Print the documentation link.
-  mcp      Run the Model Context Protocol stdio server (audio_info, convert).
+  mcp      Run the Model Context Protocol stdio server (audio_info, convert, edit_audio).
 
 Links
   Documentation  https://neksand.github.io/sound_rs/
@@ -45,8 +54,9 @@ Links
 | soundrs play FILE | Plays a file and waits.  --device  picks an output device,  --volume  takes 0…4. |
 | soundrs info FILE [--json] | Sample rate, channel count and duration; reads the header when complete and decodes only when duration or format information is missing.  --json  prints one machine-readable line with frames, codec and bit depth. |
 | soundrs convert IN OUT.wav | Decodes any supported input and writes PCM16, PCM24 or float32 WAV via  --subtype . |
+| soundrs edit IN OUT.wav [options] | Decodes any supported input, applies trim ( --start / --end  seconds), gain in dB ( --gain ), linear fades in seconds ( --fade-in / --fade-out ) and/or normalize ( --normalize PEAK ) in that fixed order, then writes WAV.  --json  prints one JSON summary with frames, duration, peak, RMS and bytes. |
 | soundrs devices | Output devices, the default marked with  * . |
-| soundrs mcp | Starts the MCP stdio server with  audio_info  and  convert  tools. |
+| soundrs mcp | Starts the MCP stdio server with  audio_info ,  convert  and  edit_audio  tools. |
 | soundrs docs | Prints the documentation URL, for scripts and  open $(soundrs docs) . |
 | soundrs --version | Version on one line, safe to parse. |
 
@@ -69,6 +79,9 @@ soundrs info podcast.m4a --json
 
 # convert any supported input to WAV
 soundrs convert voice.mp3 take.wav --subtype pcm24
+
+# trim to 5-20 s, fade 0.3 s in / 1 s out, gain -3 dB, normalize to 0.9 peak
+soundrs edit podcast.m4a clip.wav --start 5 --end 20   --fade-in 0.3 --fade-out 1 --gain -3 --normalize 0.9 --subtype pcm24 --json
 ```
 
 ```text
@@ -86,9 +99,11 @@ $ soundrs info podcast.m4a --json
 
 `soundrs mcp` speaks the Model Context Protocol over stdio. It does not open an audio device. Tools:
 
-- `audio_info(path)` — sample rate, channels and duration as JSON text.
+- `audio_info(path)` — sample rate, channels, duration, frames, codec and bit depth as JSON text.
 
 - `convert(input, output, subtype=)` — decode any supported file to WAV.
+
+- `edit_audio(input, output, subtype=, start_seconds=, end_seconds=, gain_db=, fade_in_seconds=, fade_out_seconds=, normalize_peak=)` — decode, apply trim → gain → fade → normalize in seconds/dB/linear peak, write WAV and return a JSON summary with frames, duration, peak, RMS and bytes.
 
 ```json
 {
@@ -108,7 +123,7 @@ This works without an audio device, so it is suitable for containers and coding 
 After `pip install sound_rs`:
 
 ```bash
-soundrs --version      # soundrs 0.2.2
+soundrs --version      # e.g. soundrs 0.9.2
 soundrs devices        # a device list means the audio backend loaded
 soundrs play test.wav  # actual output
 ```

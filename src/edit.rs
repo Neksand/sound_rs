@@ -248,6 +248,76 @@ pub(crate) fn normalize(samples: &[f32], target_peak: f64) -> Result<Vec<f32>, S
     Ok(out)
 }
 
+/// File-level edit request shared by `soundrs edit` and the MCP `edit_audio` tool.
+/// Times are seconds; the operation order is trim, gain, fade, normalize.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct FileEditOptions {
+    pub start_seconds: f64,
+    pub end_seconds: Option<f64>,
+    pub gain_db: Option<f64>,
+    pub fade_in_seconds: f64,
+    pub fade_out_seconds: f64,
+    pub normalize_peak: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FileEditSummary {
+    pub frames: usize,
+    pub duration_seconds: f64,
+    pub peak: f64,
+    pub rms: f64,
+}
+
+fn seconds_to_frames(seconds: f64, rate: u32, name: &str) -> Result<i64, String> {
+    if !seconds.is_finite() || seconds < 0.0 {
+        return Err(format!("{name} must be finite and non-negative"));
+    }
+    let frames = (seconds * rate as f64).round();
+    if frames > i64::MAX as f64 {
+        Err(format!("{name} is too large"))
+    } else {
+        Ok(frames as i64)
+    }
+}
+
+/// Applies trim → gain → fade → normalize to decoded samples in place and
+/// returns the resulting frame count and levels.
+pub(crate) fn apply_options(
+    samples: &mut Vec<f32>,
+    channels: u16,
+    rate: u32,
+    options: &FileEditOptions,
+) -> Result<FileEditSummary, String> {
+    if channels == 0 || rate == 0 {
+        return Err("channels and sample_rate must be positive".to_string());
+    }
+    let start = seconds_to_frames(options.start_seconds, rate, "start_seconds")?;
+    let end = match options.end_seconds {
+        Some(seconds) => Some(seconds_to_frames(seconds, rate, "end_seconds")?),
+        None => None,
+    };
+    let fade_in = seconds_to_frames(options.fade_in_seconds, rate, "fade_in_seconds")?;
+    let fade_out = seconds_to_frames(options.fade_out_seconds, rate, "fade_out_seconds")?;
+    let channels = channels as usize;
+    trim_in_place(samples, channels, start, end)?;
+    if let Some(db) = options.gain_db {
+        gain_in_place(samples, db)?;
+    }
+    if fade_in != 0 || fade_out != 0 {
+        fade_in_place(samples, channels, fade_in, fade_out)?;
+    }
+    if let Some(target_peak) = options.normalize_peak {
+        normalize_in_place(samples, target_peak)?;
+    }
+    let frames = samples.len() / channels;
+    Ok(FileEditSummary {
+        frames,
+        duration_seconds: frames as f64 / rate as f64,
+        peak: peak(samples)?,
+        rms: rms(samples)?,
+    })
+}
+
 /// Maximum absolute sample across every frame and channel; 0.0 for empty audio.
 /// Returned as f64 so the exact float32 magnitude is preserved by Python float.
 pub(crate) fn peak(samples: &[f32]) -> Result<f64, String> {
@@ -395,6 +465,70 @@ mod tests {
         let original = [0.25_f32, -0.5];
         let _ = normalize(&original, 1.0).unwrap();
         assert_eq!(original, [0.25, -0.5]);
+    }
+
+    #[test]
+    fn apply_options_trims_gains_fades_normalizes_in_order() {
+        // 10 frames at 1 kHz: values 0.0, 0.1, ... 0.9.
+        let mut samples: Vec<f32> = (0..10).map(|i| i as f32 * 0.1).collect();
+        let options = FileEditOptions {
+            start_seconds: 0.002,
+            end_seconds: Some(0.008),
+            gain_db: Some(20.0 * 2.0_f64.log10()),
+            fade_in_seconds: 0.001,
+            fade_out_seconds: 0.002,
+            normalize_peak: Some(0.5),
+        };
+        let summary = apply_options(&mut samples, 1, 1000, &options).unwrap();
+        assert_eq!(summary.frames, 6);
+        assert_eq!(samples.len(), 6);
+        assert!((summary.duration_seconds - 0.006).abs() < 1e-12);
+        // trim [0.2..0.7] x2 -> 0.4, 0.6, 0.8, 1.0, 1.2, 1.4;
+        // fade in/out -> [0, 0.6, 0.8, 1.0, 1.2, 0]; normalize scales by 0.5 / 1.2.
+        assert!((summary.peak - 0.5).abs() < 1e-6);
+        let expected_rms =
+            (0.5 / 1.2) * ((0.6f64.powi(2) + 0.8f64.powi(2) + 1.0 + 1.2f64.powi(2)) / 6.0).sqrt();
+        assert!((summary.rms - expected_rms).abs() < 1e-6);
+        assert_eq!(samples[0], 0.0);
+        assert_eq!(samples[5], 0.0);
+        assert!((samples[4] - 0.5).abs() < 1e-6);
+        assert!((samples[1] - 0.6 * 0.5 / 1.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn apply_options_handles_empty_and_rejects_bad_times() {
+        let mut empty: Vec<f32> = Vec::new();
+        let summary = apply_options(&mut empty, 2, 44_100, &FileEditOptions::default()).unwrap();
+        assert_eq!((summary.frames, summary.peak, summary.rms), (0, 0.0, 0.0));
+
+        let bad_options = [
+            FileEditOptions {
+                start_seconds: -0.1,
+                ..Default::default()
+            },
+            FileEditOptions {
+                start_seconds: f64::NAN,
+                ..Default::default()
+            },
+            FileEditOptions {
+                end_seconds: Some(f64::INFINITY),
+                ..Default::default()
+            },
+            FileEditOptions {
+                fade_in_seconds: 10.0,
+                ..Default::default()
+            },
+        ];
+        for options in bad_options {
+            let mut samples = vec![0.0_f32; 4];
+            assert!(apply_options(&mut samples, 1, 1000, &options).is_err());
+        }
+        let mut samples = vec![0.0_f32; 4];
+        let options = FileEditOptions {
+            normalize_peak: Some(0.0),
+            ..Default::default()
+        };
+        assert!(apply_options(&mut samples, 1, 1000, &options).is_err());
     }
 
     #[test]

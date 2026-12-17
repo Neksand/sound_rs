@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.2
+
+- `soundrs edit IN OUT.wav` decodes any supported input, applies trim (`--start`/`--end` seconds), gain (`--gain` dB), linear fades (`--fade-in`/`--fade-out` seconds) and normalize (`--normalize` linear peak) in that fixed order, then writes WAV; `--json` prints one summary line with frames, duration, peak, RMS and bytes.
+
+- MCP server gains the `edit_audio` tool with the same seconds/dB/linear options and JSON summary, alongside `audio_info` and `convert`. No NumPy or audio device is needed for CLI/MCP editing.
+
+- Shared file-edit pipeline in `src/edit.rs`: seconds are rounded to frames once, then the existing validated trim/gain/fade/normalize core runs in place; empty results and invalid times/targets use the same usage errors.
+
+- Docs: CLI help/examples, MCP tools, README and `llms.txt` updated; tests: 115 Rust (5 new file-edit/CLI/MCP tests) and 78 Python (4 new end-to-end CLI/MCP editing tests). Details: [0.9.2 report](https://github.com/Neksand/sound_rs/blob/master/docs/reports/0.9.2-report.md).
+
 ## 0.9.1
 
 - Fixed `load(offset=...)` at or past the end returning one stale frame; it now returns an empty `(0, channels)` array, preserving optional mono/resampling and channel count. Valid zero-frame WAVs written by `write` now load and `load_bytes` back as empty instead of failing with `format`; `Decoder` yields no blocks for them.

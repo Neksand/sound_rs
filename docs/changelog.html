@@ -32,7 +32,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <a class="brand" href="index.html">sound<span>_rs</span></a>
-  <span class="ver">v0.9.1</span>
+  <span class="ver">v0.9.2</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -45,6 +45,26 @@
 
 <p class="kicker">12 · Reference</p>
 <h1>Changelog</h1>
+<h2 id="v092">0.9.2</h2>
+<p class="kicker">Editing from the CLI and MCP</p>
+<ul>
+  <li><code>soundrs edit IN OUT.wav</code> decodes any supported input, applies trim
+      (<code>--start</code>/<code>--end</code> seconds), gain (<code>--gain</code> dB),
+      linear fades (<code>--fade-in</code>/<code>--fade-out</code> seconds) and normalize
+      (<code>--normalize</code> linear peak) in that fixed order, then writes WAV;
+      <code>--json</code> prints one summary line with frames, duration, peak, RMS and
+      bytes.</li>
+  <li>MCP server gains the <code>edit_audio</code> tool with the same seconds/dB/linear
+      options and JSON summary, alongside <code>audio_info</code> and <code>convert</code>.
+      No NumPy or audio device is needed for CLI/MCP editing.</li>
+  <li>Shared file-edit pipeline in <code>src/edit.rs</code>: seconds are rounded to frames
+      once, then the existing validated trim/gain/fade/normalize core runs in place; empty
+      results and invalid times/targets use the same usage errors.</li>
+  <li>Docs: CLI help/examples, MCP tools, README and <code>llms.txt</code> updated; tests:
+      115 Rust (5 new file-edit/CLI/MCP tests) and 78 Python (4 new end-to-end CLI/MCP
+      editing tests). Details:
+      <a href="https://github.com/Neksand/sound_rs/blob/master/docs/reports/0.9.2-report.md">0.9.2 report</a>.</li>
+</ul>
 <h2 id="v091">0.9.1</h2>
 <p class="kicker">Edge cases, precision and speed</p>
 <ul>
@@ -277,10 +297,10 @@
 
 <div class="next"><a href="faq.html">← Troubleshooting</a></div>
   </main>
-  <aside class="toc"><h2>On this page</h2><a href="#v091">0.9.1</a><a href="#v090">0.9.0</a><a href="#v082">0.8.2</a><a href="#v081">0.8.1</a><a href="#v080">0.8.0</a><a href="#v070">0.7.0</a><a href="#v060">0.6.0</a><a href="#v051">0.5.1</a><a href="#v050">0.5.0</a><a href="#v042">0.4.2</a><a href="#v041">0.4.1</a><a href="#v040">0.4.0</a><a href="#v032">0.3.2</a><a href="#v031">0.3.1</a><a href="#v030">0.3.0</a><a href="#v022">0.2.2</a><a href="#v021">0.2.1</a><a href="#v020">0.2.0</a><a href="#v018">0.1.8</a><a href="#v017">0.1.7</a></aside>
+  <aside class="toc"><h2>On this page</h2><a href="#v092">0.9.2</a><a href="#v091">0.9.1</a><a href="#v090">0.9.0</a><a href="#v082">0.8.2</a><a href="#v081">0.8.1</a><a href="#v080">0.8.0</a><a href="#v070">0.7.0</a><a href="#v060">0.6.0</a><a href="#v051">0.5.1</a><a href="#v050">0.5.0</a><a href="#v042">0.4.2</a><a href="#v041">0.4.1</a><a href="#v040">0.4.0</a><a href="#v032">0.3.2</a><a href="#v031">0.3.1</a><a href="#v030">0.3.0</a><a href="#v022">0.2.2</a><a href="#v021">0.2.1</a><a href="#v020">0.2.0</a><a href="#v018">0.1.8</a><a href="#v017">0.1.7</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.9.1 — MIT</span>
+  <span>sound_rs v0.9.2 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

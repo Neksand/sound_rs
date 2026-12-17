@@ -25,14 +25,12 @@ Works with Python 3.10+ (one stable-ABI wheel per platform).
 **Documentation:** [neksand.github.io/sound_rs](https://neksand.github.io/sound_rs/) — guides,
 API reference, CLI, benchmark methodology and [migration recipes](https://neksand.github.io/sound_rs/migration.html).
 
-**Latest release:** [0.9.1](https://github.com/Neksand/sound_rs/releases/tag/v0.9.1) — edge-case fixes
-(`load(offset=...)` at/past the end, zero-frame WAV round-trip, `join`/`load_many` argument
-guards, richer MCP metadata), f64 level precision, and faster in-place editing, contiguous
-NumPy copies and `load_many` pool reuse. [0.9.0](https://github.com/Neksand/sound_rs/releases/tag/v0.9.0)
-added frame-first editing and levels: `trim`, `join`, `gain` (dB), `fade`, `normalize`, `peak`
-and `rms`. [0.8.2](https://github.com/Neksand/sound_rs/releases/tag/v0.8.2) updated `serde_json`
-for December 2026 RustSec advisories; [0.8.0](https://github.com/Neksand/sound_rs/releases/tag/v0.8.0)
-added Opus in Ogg and WebM.
+**Latest release:** [0.9.2](https://github.com/Neksand/sound_rs/releases/tag/v0.9.2) — editing from
+the CLI and MCP: `soundrs edit` and the `edit_audio` MCP tool trim, gain, fade and normalize
+any supported input without writing Python or installing NumPy. [0.9.1](https://github.com/Neksand/sound_rs/releases/tag/v0.9.1)
+fixed edge cases (offset at/past end, zero-frame WAV, `join`/`load_many` guards, richer MCP
+metadata) and improved precision and speed; [0.9.0](https://github.com/Neksand/sound_rs/releases/tag/v0.9.0)
+added frame-first `trim`, `join`, `gain`, `fade`, `normalize`, `peak` and `rms`.
 For coding agents: [llms.txt](https://neksand.github.io/sound_rs/llms.txt) and [AGENTS.md](https://github.com/Neksand/sound_rs/blob/master/AGENTS.md).
 
 ---
@@ -193,8 +191,10 @@ python bench/run.py --compare --no-audio   # device-free subset
 - **No external decoder:** MP3, FLAC, OGG, AAC, Opus, ALAC, AIFF, CAF and WAV decoders are inside the wheel.
   Linux wheels bundle the ALSA runtime; source builds need ALSA development headers. NumPy is
   required for array APIs
-- **CLI and MCP:** `soundrs info --json`, `soundrs convert`, and `soundrs mcp` for
-  agent tool calls without opening an audio device
+- **CLI and MCP:** `soundrs info --json`, `soundrs convert`, `soundrs edit`
+  (trim/gain/fade/normalize with `--json` summary), and `soundrs mcp` with
+  `audio_info`, `convert` and `edit_audio` for agent tool calls without opening an
+  audio device
 - **Typed:** ships `sound_rs.pyi` and `py.typed`, so editors autocomplete everything
 
 ---
@@ -225,7 +225,8 @@ soundrs devices      # output devices, default marked with *
 soundrs info a.flac  # rate, channels, duration; decodes if the header is incomplete
 soundrs info a.flac --json
 soundrs convert a.mp3 a.wav --subtype pcm24
-soundrs mcp          # MCP stdio server for agents
+soundrs edit a.mp3 b.wav --start 5 --end 20 --fade-in 0.3 --fade-out 1 --gain -3 --normalize 0.9 --json
+soundrs mcp          # MCP stdio server for agents (audio_info, convert, edit_audio)
 soundrs play a.flac --volume 0.5
 soundrs docs         # prints https://neksand.github.io/sound_rs/
 ```

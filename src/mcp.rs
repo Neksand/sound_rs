@@ -114,8 +114,42 @@ fn tools() -> Value {
                 "required": ["input", "output"],
                 "additionalProperties": false
             }
+        },
+        {
+            "name": "edit_audio",
+            "description": "Decode an audio file, apply edit operations in the fixed order trim -> gain (dB) -> linear fade -> normalize, and write a WAV file. Times are seconds; returns a JSON summary with frames, duration_seconds, peak and rms.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input": {"type": "string", "description": "Local input path"},
+                    "output": {"type": "string", "description": "Destination .wav path"},
+                    "subtype": {
+                        "type": "string",
+                        "enum": ["pcm16", "pcm24", "float32"],
+                        "default": "pcm16"
+                    },
+                    "start_seconds": {"type": "number", "minimum": 0, "default": 0, "description": "Trim start in seconds"},
+                    "end_seconds": {"type": "number", "minimum": 0, "description": "Trim end in seconds; default is the file end"},
+                    "gain_db": {"type": "number", "description": "Amplitude gain in dB: 10 ** (db / 20)"},
+                    "fade_in_seconds": {"type": "number", "minimum": 0, "default": 0, "description": "Linear fade-in length in seconds"},
+                    "fade_out_seconds": {"type": "number", "minimum": 0, "default": 0, "description": "Linear fade-out length in seconds"},
+                    "normalize_peak": {"type": "number", "exclusiveMinimum": 0, "description": "Linear target peak amplitude, e.g. 0.9"}
+                },
+                "required": ["input", "output"],
+                "additionalProperties": false
+            }
         }
     ])
+}
+
+fn optional_number(args: &Value, key: &str) -> Result<Option<f64>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_f64()
+            .map(Some)
+            .ok_or_else(|| format!("'{key}' must be a number")),
+    }
 }
 
 fn call_tool(id: Option<Value>, request: &Value) -> Value {
@@ -196,6 +230,79 @@ fn call_tool(id: Option<Value>, request: &Value) -> Value {
                 Err(error) => tool_error(id, &error.to_string()),
             }
         }
+        "edit_audio" => {
+            let (Some(input), Some(output)) = (
+                args.get("input").and_then(Value::as_str),
+                args.get("output").and_then(Value::as_str),
+            ) else {
+                return tool_error(id, "edit_audio requires string 'input' and 'output'");
+            };
+            let subtype = args
+                .get("subtype")
+                .and_then(Value::as_str)
+                .unwrap_or("pcm16");
+            let format = match crate::writer::Subtype::parse(Some(subtype)) {
+                Ok(format) => format,
+                Err(message) => return tool_error(id, &message),
+            };
+            let options = (|| -> Result<crate::edit::FileEditOptions, String> {
+                Ok(crate::edit::FileEditOptions {
+                    start_seconds: optional_number(&args, "start_seconds")?.unwrap_or(0.0),
+                    end_seconds: optional_number(&args, "end_seconds")?,
+                    gain_db: optional_number(&args, "gain_db")?,
+                    fade_in_seconds: optional_number(&args, "fade_in_seconds")?.unwrap_or(0.0),
+                    fade_out_seconds: optional_number(&args, "fade_out_seconds")?.unwrap_or(0.0),
+                    normalize_peak: optional_number(&args, "normalize_peak")?,
+                })
+            })();
+            let options = match options {
+                Ok(options) => options,
+                Err(message) => return tool_error(id, &message),
+            };
+            let mut audio = match crate::audio::decode(input) {
+                Ok(audio) => audio,
+                Err(message) => return tool_error(id, &message),
+            };
+            let summary = match crate::edit::apply_options(
+                &mut audio.samples,
+                audio.channels,
+                audio.sample_rate,
+                &options,
+            ) {
+                Ok(summary) => summary,
+                Err(message) => return tool_error(id, &message),
+            };
+            match crate::writer::write(
+                output,
+                &audio.samples,
+                audio.channels,
+                audio.sample_rate,
+                format,
+            ) {
+                Ok(()) => {
+                    let bytes = std::fs::metadata(output)
+                        .map(|meta| meta.len())
+                        .unwrap_or(0);
+                    tool_text(
+                        id,
+                        &json!({
+                            "input": input,
+                            "output": output,
+                            "subtype": subtype,
+                            "sample_rate": audio.sample_rate,
+                            "channels": audio.channels,
+                            "frames": summary.frames,
+                            "duration_seconds": summary.duration_seconds,
+                            "peak": summary.peak,
+                            "rms": summary.rms,
+                            "bytes": bytes
+                        })
+                        .to_string(),
+                    )
+                }
+                Err(error) => tool_error(id, &error.to_string()),
+            }
+        }
         other => tool_error(id, &format!("Unknown tool '{other}'")),
     }
 }
@@ -240,7 +347,7 @@ mod tests {
     }
 
     #[test]
-    fn tools_list_contains_info_and_convert() {
+    fn tools_list_contains_info_convert_and_edit() {
         let response = handle_line(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).unwrap();
         let names: Vec<_> = response["result"]["tools"]
             .as_array()
@@ -248,7 +355,7 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["audio_info", "convert"]);
+        assert_eq!(names, ["audio_info", "convert", "edit_audio"]);
     }
 
     #[test]
@@ -281,6 +388,45 @@ mod tests {
         assert!(output.is_file());
         let info = crate::audio::info_or_decode(output.to_str().unwrap()).unwrap();
         assert_eq!((info.0, info.1), (44100, 2));
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn edit_audio_writes_trimmed_normalized_wav() {
+        let directory =
+            std::env::temp_dir().join(format!("sound_rs_mcp_edit_{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let input = format!("{}/tests/fixtures/tone.wav", env!("CARGO_MANIFEST_DIR"));
+        let output = directory.join("edited.wav");
+        let request = json!({
+            "jsonrpc": "2.0", "id": 6, "method": "tools/call",
+            "params": {
+                "name": "edit_audio",
+                "arguments": {
+                    "input": input,
+                    "output": output,
+                    "subtype": "float32",
+                    "start_seconds": 0.05,
+                    "end_seconds": 0.15,
+                    "gain_db": -3.0,
+                    "fade_in_seconds": 0.01,
+                    "fade_out_seconds": 0.01,
+                    "normalize_peak": 0.5
+                }
+            }
+        });
+        let response = handle_line(&request.to_string()).unwrap();
+        assert_eq!(response["result"]["isError"], false);
+        let summary: Value =
+            serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(summary["frames"], 4410);
+        assert_eq!(summary["subtype"], "float32");
+        assert!((summary["duration_seconds"].as_f64().unwrap() - 0.1).abs() < 1e-9);
+        assert!((summary["peak"].as_f64().unwrap() - 0.5).abs() < 1e-6);
+        let audio = crate::audio::decode(output.to_str().unwrap()).unwrap();
+        assert_eq!((audio.channels, audio.sample_rate), (2, 44_100));
+        assert_eq!(audio.samples.len(), 4410 * 2);
         std::fs::remove_dir_all(&directory).ok();
     }
 

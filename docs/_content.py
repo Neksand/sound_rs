@@ -66,8 +66,10 @@ analysis, sound_rs replaces a stack of libraries with one wheel.
       <code>gain</code> (dB), <code>fade</code>, <code>normalize</code>, <code>peak</code> and
       <code>rms</code> — frame counts, new arrays, finite-input validation.</li>
   <li><strong>Metadata</strong> from the container header when complete, with decoding as a fallback.</li>
-  <li><strong>CLI and agents</strong>: <code>soundrs info --json</code>, <code>soundrs convert</code>
-      and an MCP stdio server.</li>
+  <li><strong>CLI and agents</strong>: <code>soundrs info --json</code>,
+      <code>soundrs convert</code>, <code>soundrs edit</code> (trim/gain/fade/normalize) and
+      an MCP stdio server with <code>audio_info</code>, <code>convert</code> and
+      <code>edit_audio</code>.</li>
   <li><strong>Typed</strong>: ships <code>sound_rs.pyi</code> and <code>py.typed</code>, so
       editors autocomplete every call.</li>
 </ul>
@@ -1435,6 +1437,26 @@ page(
     """
 <p class="kicker">12 · Reference</p>
 <h1>Changelog</h1>
+<h2 id="v092">0.9.2</h2>
+<p class="kicker">Editing from the CLI and MCP</p>
+<ul>
+  <li><code>soundrs edit IN OUT.wav</code> decodes any supported input, applies trim
+      (<code>--start</code>/<code>--end</code> seconds), gain (<code>--gain</code> dB),
+      linear fades (<code>--fade-in</code>/<code>--fade-out</code> seconds) and normalize
+      (<code>--normalize</code> linear peak) in that fixed order, then writes WAV;
+      <code>--json</code> prints one summary line with frames, duration, peak, RMS and
+      bytes.</li>
+  <li>MCP server gains the <code>edit_audio</code> tool with the same seconds/dB/linear
+      options and JSON summary, alongside <code>audio_info</code> and <code>convert</code>.
+      No NumPy or audio device is needed for CLI/MCP editing.</li>
+  <li>Shared file-edit pipeline in <code>src/edit.rs</code>: seconds are rounded to frames
+      once, then the existing validated trim/gain/fade/normalize core runs in place; empty
+      results and invalid times/targets use the same usage errors.</li>
+  <li>Docs: CLI help/examples, MCP tools, README and <code>llms.txt</code> updated; tests:
+      115 Rust (5 new file-edit/CLI/MCP tests) and 78 Python (4 new end-to-end CLI/MCP
+      editing tests). Details:
+      <a href="https://github.com/Neksand/sound_rs/blob/master/docs/reports/0.9.2-report.md">0.9.2 report</a>.</li>
+</ul>
 <h2 id="v091">0.9.1</h2>
 <p class="kicker">Edge cases, precision and speed</p>
 <ul>
@@ -1690,7 +1712,7 @@ from the list on the left.</p>
 page(
     "cli.html",
     "Command line",
-    "The soundrs command: play a file, inspect JSON metadata, convert to WAV, run an MCP server, list output devices, and find the documentation from a terminal.",
+    "The soundrs command: play a file, inspect JSON metadata, convert to WAV, edit with trim/gain/fade/normalize, run an MCP server for agents, list devices and find the docs.",
     """
 <p class="kicker">03 · Start</p>
 <h1>Command line</h1>
@@ -1708,6 +1730,7 @@ Usage
   soundrs play <file> [--device <name>] [--volume <0-4>]
   soundrs info <file> [--json]
   soundrs convert <input> <output.wav> [--subtype pcm16|pcm24|float32]
+  soundrs edit <input> <output.wav> [edit options]
   soundrs devices
   soundrs docs
   soundrs mcp
@@ -1723,9 +1746,17 @@ Commands
            --json            one line of JSON instead of the human output
   convert  Decode any supported file and write it as WAV.
            --subtype pcm16|pcm24|float32   sample format, default pcm16
+  edit     Trim, gain, fade and normalize, then write WAV.
+           --start <s> --end <s>            trim window in seconds (end defaults to file end)
+           --gain <db>                      amplitude gain in dB (10 ** (db / 20))
+           --fade-in <s> --fade-out <s>     linear fades in seconds
+           --normalize <peak>               scale absolute peak to this linear amplitude
+           --subtype pcm16|pcm24|float32    sample format, default pcm16
+           --json                           print one JSON summary line
+           Order: trim, gain, fade, normalize.
   devices  Output devices, one per line.
   docs     Print the documentation link.
-  mcp      Run the Model Context Protocol stdio server (audio_info, convert).
+  mcp      Run the Model Context Protocol stdio server (audio_info, convert, edit_audio).
 
 Links
   Documentation  https://neksand.github.io/sound_rs/
@@ -1737,8 +1768,9 @@ Links
   <tr><td class="num">soundrs play FILE</td><td>Plays a file and waits. <code>--device</code> picks an output device, <code>--volume</code> takes 0…4.</td></tr>
   <tr><td class="num">soundrs info FILE [--json]</td><td>Sample rate, channel count and duration; reads the header when complete and decodes only when duration or format information is missing. <code>--json</code> prints one machine-readable line with frames, codec and bit depth.</td></tr>
   <tr><td class="num">soundrs convert IN OUT.wav</td><td>Decodes any supported input and writes PCM16, PCM24 or float32 WAV via <code>--subtype</code>.</td></tr>
+  <tr><td class="num">soundrs edit IN OUT.wav [options]</td><td>Decodes any supported input, applies trim (<code>--start</code>/<code>--end</code> seconds), gain in dB (<code>--gain</code>), linear fades in seconds (<code>--fade-in</code>/<code>--fade-out</code>) and/or normalize (<code>--normalize PEAK</code>) in that fixed order, then writes WAV. <code>--json</code> prints one JSON summary with frames, duration, peak, RMS and bytes.</td></tr>
   <tr><td class="num">soundrs devices</td><td>Output devices, the default marked with <code>*</code>.</td></tr>
-  <tr><td class="num">soundrs mcp</td><td>Starts the MCP stdio server with <code>audio_info</code> and <code>convert</code> tools.</td></tr>
+  <tr><td class="num">soundrs mcp</td><td>Starts the MCP stdio server with <code>audio_info</code>, <code>convert</code> and <code>edit_audio</code> tools.</td></tr>
   <tr><td class="num">soundrs docs</td><td>Prints the documentation URL, for scripts and <code>open $(soundrs docs)</code>.</td></tr>
   <tr><td class="num">soundrs --version</td><td>Version on one line, safe to parse.</td></tr>
 </table>
@@ -1760,6 +1792,10 @@ soundrs info podcast.m4a --json
 
 # convert any supported input to WAV
 soundrs convert voice.mp3 take.wav --subtype pcm24
+
+# trim to 5-20 s, fade 0.3 s in / 1 s out, gain -3 dB, normalize to 0.9 peak
+soundrs edit podcast.m4a clip.wav --start 5 --end 20 \
+  --fade-in 0.3 --fade-out 1 --gain -3 --normalize 0.9 --subtype pcm24 --json
 """, "bash") + code("""
 $ soundrs info podcast.m4a
 file         podcast.m4a
@@ -1779,8 +1815,9 @@ $ soundrs info podcast.m4a --json
 <p><code>soundrs mcp</code> speaks the Model Context Protocol over stdio. It does not open
 an audio device. Tools:</p>
 <ul>
-  <li><code>audio_info(path)</code> — sample rate, channels and duration as JSON text.</li>
+  <li><code>audio_info(path)</code> — sample rate, channels, duration, frames, codec and bit depth as JSON text.</li>
   <li><code>convert(input, output, subtype=)</code> — decode any supported file to WAV.</li>
+  <li><code>edit_audio(input, output, subtype=, start_seconds=, end_seconds=, gain_db=, fade_in_seconds=, fade_out_seconds=, normalize_peak=)</code> — decode, apply trim → gain → fade → normalize in seconds/dB/linear peak, write WAV and return a JSON summary with frames, duration, peak, RMS and bytes.</li>
 </ul>
 """ + code("""
 {
@@ -1798,7 +1835,7 @@ The MCP client launches the server; paths are local to that process.</p>
 <h2 id="install-check">Checking an install</h2>
 <p>After <code>pip install sound_rs</code>:</p>
 """ + code("""
-soundrs --version      # soundrs 0.2.2
+soundrs --version      # e.g. soundrs 0.9.2
 soundrs devices        # a device list means the audio backend loaded
 soundrs play test.wav  # actual output
 """, "bash") + """

@@ -23,6 +23,14 @@ impl Subtype {
         }
     }
 
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Pcm16 => "pcm16",
+            Self::Pcm24 => "pcm24",
+            Self::Float32 => "float32",
+        }
+    }
+
     fn bits(self) -> u16 {
         match self {
             Self::Pcm16 => 16,

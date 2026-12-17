@@ -55,6 +55,60 @@ class CliTests(unittest.TestCase):
             self.assertEqual((rate, audio.shape[1]), (44100, 2))
             self.assertGreater(len(audio), 0)
 
+    def test_edit_writes_trimmed_faded_normalized_wav(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = pathlib.Path(directory) / "edited.wav"
+            result = run_cli(
+                "edit",
+                FIXTURES / "tone.mp3",
+                output,
+                "--start", "0.05",
+                "--end", "0.2",
+                "--fade-in", "0.02",
+                "--fade-out", "0.02",
+                "--gain", "-6",
+                "--normalize", "0.8",
+                "--subtype", "pcm24",
+                "--json",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            summary = json.loads(result.stdout)
+            self.assertEqual(
+                set(summary),
+                {
+                    "input", "output", "subtype", "sample_rate", "channels",
+                    "frames", "duration_seconds", "peak", "rms", "bytes",
+                },
+            )
+            self.assertEqual(summary["frames"], 6615)
+            self.assertEqual((summary["sample_rate"], summary["channels"]), (44100, 2))
+            self.assertEqual(summary["subtype"], "pcm24")
+            self.assertAlmostEqual(summary["duration_seconds"], 0.15, places=9)
+            self.assertAlmostEqual(summary["peak"], 0.8, places=3)
+            self.assertGreater(summary["rms"], 0)
+            self.assertEqual(summary["bytes"], output.stat().st_size)
+            audio, rate = sound_rs.load(output)
+            self.assertEqual((rate, audio.shape), (44100, (6615, 2)))
+            self.assertLess(float(abs(audio[0]).max()), 1e-3)
+            self.assertLess(float(abs(audio[-1]).max()), 1e-3)
+
+            human = run_cli("edit", FIXTURES / "tone.wav", pathlib.Path(directory) / "h.wav")
+            self.assertEqual(human.returncode, 0, human.stderr)
+            self.assertTrue(human.stdout.startswith("wrote "))
+
+    def test_edit_bad_usage_exits_two(self):
+        for bad in (
+            ("edit",),
+            ("edit", FIXTURES / "tone.wav"),
+            ("edit", "a.wav", "b.wav", "--normalize", "0"),
+            ("edit", "a.wav", "b.wav", "--start", "0.2", "--end", "0.1"),
+            ("edit", "a.wav", "b.wav", "--gain", "NaN"),
+            ("edit", "a.wav", "b.wav", "--nope"),
+        ):
+            result = run_cli(*bad)
+            self.assertEqual(result.returncode, 2, (bad, result.stderr))
+            self.assertTrue(result.stderr.startswith("soundrs:"), result.stderr)
+
     def test_bad_usage_exits_two(self):
         result = run_cli("convert", FIXTURES / "tone.wav")
         self.assertEqual(result.returncode, 2)

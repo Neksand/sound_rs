@@ -32,7 +32,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <a class="brand" href="index.html">sound<span>_rs</span></a>
-  <span class="ver">v0.9.1</span>
+  <span class="ver">v0.9.2</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -97,8 +97,10 @@ analysis, sound_rs replaces a stack of libraries with one wheel.
       <code>gain</code> (dB), <code>fade</code>, <code>normalize</code>, <code>peak</code> and
       <code>rms</code> — frame counts, new arrays, finite-input validation.</li>
   <li><strong>Metadata</strong> from the container header when complete, with decoding as a fallback.</li>
-  <li><strong>CLI and agents</strong>: <code>soundrs info --json</code>, <code>soundrs convert</code>
-      and an MCP stdio server.</li>
+  <li><strong>CLI and agents</strong>: <code>soundrs info --json</code>,
+      <code>soundrs convert</code>, <code>soundrs edit</code> (trim/gain/fade/normalize) and
+      an MCP stdio server with <code>audio_info</code>, <code>convert</code> and
+      <code>edit_audio</code>.</li>
   <li><strong>Typed</strong>: ships <code>sound_rs.pyi</code> and <code>py.typed</code>, so
       editors autocomplete every call.</li>
 </ul>
@@ -128,7 +130,7 @@ alternatives.</p>
   <aside class="toc"><h2>On this page</h2><a href="#why">Why not just soundfile + sounddevice or pydub?</a><a href="#what-it-does">What it does</a><a href="#what-it-does-not">What it does not do</a><a href="#next">Where to go next</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.9.1 — MIT</span>
+  <span>sound_rs v0.9.2 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>
