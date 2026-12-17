@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.6
+
+- Corrected the `mcp-name` ownership marker in the README to `io.github.Neksand/soundrs` (the GitHub namespace is case-sensitive) so the MCP server can be listed in the official MCP Registry. No code changes.
+
 ## 0.9.5
 
 - Added a `sound_rs` console-script alias so `uvx sound_rs mcp` starts the MCP stdio server; `soundrs` and `sound-rs` are unchanged.

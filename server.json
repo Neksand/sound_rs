@@ -1,18 +1,18 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.neksand/soundrs",
+  "name": "io.github.Neksand/soundrs",
   "title": "sound_rs",
   "description": "Play, stream, decode, record and edit audio locally from your coding agent. No ffmpeg.",
   "repository": {
     "url": "https://github.com/Neksand/sound_rs",
     "source": "github"
   },
-  "version": "0.9.5",
+  "version": "0.9.6",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "sound_rs",
-      "version": "0.9.5",
+      "version": "0.9.6",
       "runtimeHint": "uvx",
       "packageArguments": [
         {

@@ -1474,6 +1474,13 @@ page(
     """
 <p class="kicker">12 · Reference</p>
 <h1>Changelog</h1>
+<h2 id="v096">0.9.6</h2>
+<p class="kicker">MCP registry namespace fix</p>
+<ul>
+  <li>Corrected the <code>mcp-name</code> ownership marker in the README to
+      <code>io.github.Neksand/soundrs</code> (the GitHub namespace is case-sensitive) so the
+      MCP server can be listed in the official MCP Registry. No code changes.</li>
+</ul>
 <h2 id="v095">0.9.5</h2>
 <p class="kicker">MCP registry entry and script alias</p>
 <ul>
