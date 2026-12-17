@@ -24,6 +24,13 @@ __all__ = [
     "play_audio",
     "write",
     "write_bytes",
+    "trim",
+    "join",
+    "gain",
+    "fade",
+    "normalize",
+    "peak",
+    "rms",
     "play_sine_wave",
     "cli",
     "__version__",
@@ -89,6 +96,62 @@ def write_bytes(
 
     Same layout, subtypes and validation as `write`, but nothing is saved.
     """
+
+def trim(
+    audio: npt.NDArray[np.float32],
+    start: int = 0,
+    end: Optional[int] = None,
+) -> npt.NDArray[np.float32]:
+    """Keep the half-open frame range `[start, end)`; `end` defaults to the frame count.
+
+    Input is a 1D mono or 2D `(frames, channels)` float32 array; the result is a
+    new array with the same dimensionality. `0 <= start <= end <= frames` and all
+    input samples must be finite; otherwise SoundRsError(code="usage").
+    """
+
+def join(arrays: Sequence[npt.NDArray[np.float32]]) -> npt.NDArray[np.float32]:
+    """Concatenate clips in order. All arrays must have the same channel count.
+
+    The result is 1D only when every input is 1D; otherwise it is 2D
+    `(frames, channels)`. An empty sequence raises SoundRsError(code="usage").
+    Inputs are never modified.
+    """
+
+def gain(audio: npt.NDArray[np.float32], db: float) -> npt.NDArray[np.float32]:
+    """Apply a gain in decibels: multiply every sample by `10 ** (db / 20)`.
+
+    `db` and all samples must be finite and the result must stay finite;
+    otherwise SoundRsError(code="usage"). Returns a new array with the same shape.
+    """
+
+def fade(
+    audio: npt.NDArray[np.float32],
+    fade_in: int = 0,
+    fade_out: int = 0,
+) -> npt.NDArray[np.float32]:
+    """Linear fade over the first `fade_in` and last `fade_out` frames.
+
+    Both counts are frame counts, non-negative and must not exceed the audio
+    length together. Curves reach exactly 0 and 1 (a 1-frame fade mutes that
+    frame). Returns a new array with the same dimensionality.
+    """
+
+def normalize(
+    audio: npt.NDArray[np.float32],
+    target_peak: float = 1.0,
+) -> npt.NDArray[np.float32]:
+    """Scale the audio so its absolute peak equals `target_peak` (linear amplitude).
+
+    `target_peak` must be finite and positive in the float32 range. Silent or
+    empty input is returned unchanged as a new array. Returns a new array with
+    the same shape.
+    """
+
+def peak(audio: npt.NDArray[np.float32]) -> float:
+    """Maximum absolute sample across every frame and channel; 0.0 for empty audio."""
+
+def rms(audio: npt.NDArray[np.float32]) -> float:
+    """Root mean square over every frame and channel, accumulated in f64; 0.0 for empty audio."""
 
 def load_many(
     paths: Sequence[_Path],

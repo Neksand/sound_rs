@@ -39,6 +39,20 @@ def main():
         mono16k, rate = sound_rs.load(source, sample_rate=16000, mono=True)
         print("resampled:", mono16k.shape, rate, "Hz")
 
+        clip = sound_rs.trim(audio, RATE // 2, RATE)          # frame range, not seconds
+        clip = sound_rs.fade(clip, RATE // 8, RATE // 8)
+        clip = sound_rs.gain(clip, -6.0)
+        clip = sound_rs.normalize(clip, 0.9)
+        print(
+            "edited:",
+            clip.shape,
+            "peak",
+            round(sound_rs.peak(clip), 4),
+            "rms",
+            round(sound_rs.rms(clip), 4),
+        )
+        print("joined:", sound_rs.join([clip, clip]).shape)
+
         blocks = sum(1 for _ in sound_rs.Decoder(source, block_frames=4096))
         print("Decoder blocks (4096 frames each):", blocks)
 

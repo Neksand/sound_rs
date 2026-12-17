@@ -6,14 +6,14 @@ from _build import code, note, page, warn
 page(
     "index.html",
     "Overview",
-    "sound_rs plays, streams, records and decodes audio in Python — MP3, FLAC, WAV, OGG, M4A/AAC, ALAC and Opus — with built-in decoders and no ffmpeg.",
+    "sound_rs plays, streams, records, edits and decodes audio in Python — MP3, FLAC, WAV, OGG, M4A/AAC, ALAC and Opus — with built-in decoders and no ffmpeg.",
     """
 <p class="kicker">Python · Rust · macOS / Windows / Linux</p>
 <h1>Audio for Python, without <span class="hl">ffmpeg</span>.</h1>
-<p class="lead">sound_rs plays, streams, decodes, records and writes the audio formats people
-actually have — MP3, FLAC, WAV, OGG/Vorbis, M4A/AAC/ALAC, Opus in Ogg/WebM, AIFF and CAF —
-from a single wheel. The decoders are compiled in: no ffmpeg binary, no PortAudio install,
-no libsndfile. Linux wheels bundle the ALSA runtime, and array APIs need NumPy.</p>
+<p class="lead">sound_rs plays, streams, decodes, records, writes and edits the audio formats
+people actually have — MP3, FLAC, WAV, OGG/Vorbis, M4A/AAC/ALAC, Opus in Ogg/WebM, AIFF and
+CAF — from a single wheel. The decoders are compiled in: no ffmpeg binary, no PortAudio
+install, no libsndfile. Linux wheels bundle the ALSA runtime, and array APIs need NumPy.</p>
 <p class="formats"><span>MP3</span><span>FLAC</span><span>WAV</span><span>OGG</span><span>M4A/AAC</span><span>Opus</span><span>AIFF</span><span>CAF</span></p>
 
 <div class="figures">
@@ -45,11 +45,12 @@ with sound_rs.Player() as player:
   <tr><td>Streaming playback, seek, pause</td><td>built in</td><td>custom OutputStream + queue</td><td>no seek; extra playback backend</td></tr>
   <tr><td>Recording</td><td>yes</td><td>yes</td><td>no</td></tr>
   <tr><td>Python 3.13 / 3.14</td><td>wheels</td><td>wheels</td><td>0.25.1 (2021) needs audioop-lts</td></tr>
-  <tr><td>Editing / mixing</td><td>no</td><td>no</td><td>yes, via ffmpeg</td></tr>
+  <tr><td>Editing / mixing</td><td>trim, join, gain, fade, normalize, peak/RMS</td><td>no</td><td>cut, mix, effects via ffmpeg</td></tr>
 </table>
-<p>If you need cutting, mixing and MP3 export, pydub with ffmpeg is still the right tool.
-For playback, datasets, recording and WAV output, sound_rs replaces a stack of libraries
-with one wheel. <a href="migration.html">Migration recipes</a> show the exact code swaps.</p>
+<p>If you need multitrack mixing, effects or MP3/FLAC export, pydub with ffmpeg is still the
+right tool. For playback, datasets, recording, WAV writing and frame-first editing with level
+analysis, sound_rs replaces a stack of libraries with one wheel.
+<a href="migration.html">Migration recipes</a> show the exact code swaps.</p>
 
 <h2 id="what-it-does">What it does</h2>
 <ul>
@@ -61,6 +62,9 @@ with one wheel. <a href="migration.html">Migration recipes</a> show the exact co
       with optional resampling and mono conversion.</li>
   <li><strong>Recording</strong> from an input device to float32 arrays or straight to WAV.</li>
   <li><strong>Writing</strong> WAV in PCM16, PCM24 or float32; save a recorded take in one call.</li>
+  <li><strong>Editing and levels</strong> on float32 arrays: <code>trim</code>, <code>join</code>,
+      <code>gain</code> (dB), <code>fade</code>, <code>normalize</code>, <code>peak</code> and
+      <code>rms</code> — frame counts, new arrays, finite-input validation.</li>
   <li><strong>Metadata</strong> from the container header when complete, with decoding as a fallback.</li>
   <li><strong>CLI and agents</strong>: <code>soundrs info --json</code>, <code>soundrs convert</code>
       and an MCP stdio server.</li>
@@ -69,19 +73,21 @@ with one wheel. <a href="migration.html">Migration recipes</a> show the exact co
 </ul>
 
 <h2 id="what-it-does-not">What it does not do</h2>
-<p>No effects, editing, mixing graph or plugin system. If you need a DAW-style
-graph or cut-and-export workflows, this is the wrong tool; if you need to play, stream,
-load or record audio reliably, it is the right one. The
+<p>No multitrack mixing graph, effects chain, plugin system or compressed-format encoding.
+Editing covers trim, join, gain, fade, normalize and peak/RMS levels on float32 arrays; if you
+need a DAW-style graph, convolution or MP3 export, this is the wrong tool. If you need to
+play, stream, load, record, edit and save WAV reliably, it is the right one. The
 <a href="benchmarks.html">benchmark page</a> also says where it is slower than the
 alternatives.</p>
 
 <h2 id="next">Where to go next</h2>
 <ul>
   <li><a href="install.html">Installation</a> — platforms, wheels, Linux audio libraries.</li>
-  <li><a href="quickstart.html">Quickstart</a> — the five things most code does.</li>
+  <li><a href="quickstart.html">Quickstart</a> — the things most code does.</li>
   <li><a href="cli.html">Command line</a> — <code>soundrs --help</code> without writing Python.</li>
   <li><a href="player.html">The player</a> — controls, seeking, lifecycle.</li>
-  <li><a href="recording.html">Recording</a> and <a href="writing.html">writing WAV files</a>.</li>
+  <li><a href="recording.html">Recording</a>, <a href="writing.html">writing WAV files</a> and
+      <a href="editing.html">editing and levels</a>.</li>
   <li><a href="migration.html">Migrating from sounddevice, soundfile, pydub or playsound</a>.</li>
   <li><a href="api.html">API reference</a> — every function and method.</li>
 </ul>
@@ -162,11 +168,11 @@ documentation link. See <a href="cli.html">Command line</a>.</p>
 page(
     "quickstart.html",
     "Quickstart",
-    "The five things most sound_rs code does: play a file, control it, play an array, read metadata, decode to NumPy.",
+    "Playback, arrays, metadata, decoding and editing recipes with sound_rs. Each one runs as written.",
     """
 <p class="kicker">02 · Start</p>
 <h1>Quickstart</h1>
-<p class="lead">Five recipes. Each one runs as written.</p>
+<p class="lead">Recipes. Each one runs as written.</p>
 
 <h2 id="play">Play a file</h2>
 """ + code("""
@@ -244,6 +250,20 @@ for index, name, is_default in sound_rs.list_devices():
 
 sound_rs.play_audio("music.mp3", device="MacBook Pro Speakers")
 """) + """
+<h2 id="edit">Trim, fade and normalize</h2>
+""" + code("""
+import sound_rs
+
+audio, rate = sound_rs.load("music.flac")               # float32 (frames, channels)
+clip = sound_rs.trim(audio, int(10 * rate), int(30 * rate))   # frames, not seconds
+clip = sound_rs.fade(clip, int(0.5 * rate), int(2 * rate))    # fade in / out
+clip = sound_rs.normalize(clip, 0.9)                     # peak to 0.9 full scale
+print(sound_rs.peak(clip), sound_rs.rms(clip))           # level analysis
+sound_rs.write("clip.wav", clip, rate, subtype="pcm24")
+""") + """
+<p>Editing helpers take and return float32 arrays, use frame counts, and never modify
+their inputs. <a href="editing.html">Editing and levels</a> covers join, gain in dB, empty
+inputs and validation.</p>
 <p>Continue with <a href="player.html">The player</a>.</p>
 """,
 )
@@ -704,9 +724,10 @@ sound_rs.play_audio("track.mp3")
 """) + """
 <p>No subprocess, no temporary WAV, no ffmpeg install step for your users. Note that pydub's
 last release is 0.25.1 (March 2021), and it imports the removed <code>audioop</code> module
-on Python 3.13 unless you also install <code>audioop-lts</code>. The trade: pydub also does
-cutting, concatenation and compressed-format export, which sound_rs does not. Converting to
-WAV is <code>sound_rs.load()</code> followed by <code>sound_rs.write()</code>, or
+on Python 3.13 unless you also install <code>audioop-lts</code>. sound_rs covers frame-first
+trim, join, gain in dB, fade, normalize and peak/RMS levels; the trade is no multitrack
+mixing/effects chain and no compressed-format export. Converting to WAV is
+<code>sound_rs.load()</code> followed by <code>sound_rs.write()</code>, or
 <code>soundrs convert in out.wav</code>.</p>
 
 <h2 id="playsound">From playsound / simpleaudio</h2>
@@ -732,7 +753,8 @@ wait releases the GIL; device setup and teardown still depend on the backend.</p
   <tr><td>Playback without loading</td><td>yes</td><td>no</td><td>no</td><td>yes (one-shot only)</td></tr>
   <tr><td>Seek, pause, position</td><td>yes</td><td>custom stream code</td><td>no</td><td>no</td></tr>
   <tr><td>Recording</td><td>yes</td><td>yes</td><td>no</td><td>no</td></tr>
-  <tr><td>Editing (cut, mix, export)</td><td>no</td><td>no</td><td>yes</td><td>no</td></tr>
+  <tr><td>Editing (trim, join, gain, fade, normalize, levels)</td><td>yes</td><td>no</td><td>yes</td><td>no</td></tr>
+  <tr><td>Mixing, effects, compressed export</td><td>no</td><td>no</td><td>yes (ffmpeg)</td><td>no</td></tr>
   <tr><td>Platforms</td><td>3, wheels</td><td>many, wheels</td><td>any with ffmpeg</td><td>varies</td></tr>
 </table>
 <p>Still using one of them? The <a href="faq.html#play-mp3">FAQ</a> covers the
@@ -918,6 +940,113 @@ AAC-in-MP4 priming is read from the buffer's edit list. MP3 uses the same Sympho
 full-file <code>load</code>. Malformed data can raise <code>SoundRsError(code="format")</code>;
 an unexpected EOF may yield a decodable prefix.</p>
 
+<h2 id="trim">trim</h2>
+""" + code("""
+sound_rs.trim(audio, start: int = 0, end: int | None = None) -> numpy.ndarray
+""") + """
+<p>Keeps the half-open frame range <code>[start, end)</code> of a float32 array.
+<code>start</code> and <code>end</code> are frame indices, not seconds, and <code>end</code>
+defaults to the frame count. Returns a new array with the same shape layout as the input:
+1D stays 1D, 2D <code>(frames, channels)</code> stays 2D. The input is never modified.</p>
+<p>The range must satisfy <code>0 &lt;= start &lt;= end &lt;= frames</code>; an empty range is
+valid and keeps the channel count. Negative or out-of-range indices and non-finite samples
+raise <code>SoundRsError(code="usage")</code>; float64 input raises <code>TypeError</code>.
+For timed cuts, convert with <code>int(seconds * rate)</code>.</p>
+""" + code("""
+audio, rate = sound_rs.load("music.flac")
+clip = sound_rs.trim(audio, int(10 * rate), int(30 * rate))
+print(clip.shape)                          # (frame count, channels)
+""") + """
+<h2 id="join">join</h2>
+""" + code("""
+sound_rs.join(arrays: Sequence[numpy.ndarray]) -> numpy.ndarray
+""") + """
+<p>Concatenates float32 arrays in order. Each input is 1D mono or 2D
+<code>(frames, channels)</code>; every input must have the same channel count, which is what
+lets a 1D mono clip join a <code>(frames, 1)</code> array. The result is 1D only when every
+input is 1D, otherwise 2D <code>(sum of frames, channels)</code>. It is a new array; inputs
+are never modified.</p>
+<p>An empty sequence or mismatched channel counts raise
+<code>SoundRsError(code="usage")</code>, as do non-finite samples. Empty clips are allowed and
+contribute zero frames.</p>
+""" + code("""
+intro = sound_rs.fade(sound_rs.trim(audio, 0, rate), 0, rate // 4)
+outro = sound_rs.fade(sound_rs.trim(audio, 2 * rate, 3 * rate), rate // 4, rate)
+clip = sound_rs.join([intro, outro])
+""") + """
+<h2 id="gain">gain</h2>
+""" + code("""
+sound_rs.gain(audio, db: float) -> numpy.ndarray
+""") + """
+<p>Applies a gain change in decibels — amplitude dB, so every sample is multiplied by
+<code>10 ** (db / 20)</code>. <code>db = 0</code> returns a copy, <code>+6.02</code> is about
+2× and <code>-6.02</code> about 0.5×. The value does not change the shape or mutate the input,
+and there is no clamping here; <code>write</code> clips to −1…1 when saving.</p>
+<p><code>db</code> and input samples must be finite, and the result must stay finite in
+float32; otherwise <code>SoundRsError(code="usage")</code>.</p>
+""" + code("""
+quieter = sound_rs.gain(audio, -3.0)       # −3 dB
+assert sound_rs.peak(quieter) < sound_rs.peak(audio)
+""") + """
+<h2 id="fade">fade</h2>
+""" + code("""
+sound_rs.fade(audio, fade_in: int = 0, fade_out: int = 0) -> numpy.ndarray
+""") + """
+<p>Applies a linear fade over the first <code>fade_in</code> frames and the last
+<code>fade_out</code> frames. Both lengths are frame counts; <code>fade_in + fade_out</code>
+must not exceed the frame count. The curve reaches exactly 0 and 1: for a fade of
+<code>N &gt; 1</code> frames the factors are <code>i / (N − 1)</code> for fade-in and
+<code>(N − 1 − k) / (N − 1)</code> for fade-out, so the first fade-in sample is 0 and the last
+faded sample is 0. A one-frame fade mutes that frame (<code>N = 1</code> gives factor 0).</p>
+<p>All channels of a frame use the same factor. Returns a new array preserving the input
+shape; negative lengths, overlapping fades and non-finite input raise
+<code>SoundRsError(code="usage")</code>.</p>
+""" + code("""
+clip = sound_rs.fade(audio, int(0.5 * rate), int(2 * rate))
+""") + """
+<h2 id="normalize">normalize</h2>
+""" + code("""
+sound_rs.normalize(audio, target_peak: float = 1.0) -> numpy.ndarray
+""") + """
+<p>Scales the whole array by one factor so its largest absolute sample equals
+<code>target_peak</code> (linear amplitude, default <code>1.0</code>; values above 1 exceed
+full scale). Returns a new array with the same shape. Silent input (peak 0) and empty input
+are returned unchanged as a copy — normalization never divides by zero.</p>
+<p><code>target_peak</code> must be finite and positive in the float32 range; invalid targets
+and non-finite input raise <code>SoundRsError(code="usage")</code>. Typical practice is a
+target just below full scale, such as <code>0.9</code> or roughly
+<code>10 ** (-1 / 20)</code> for −1 dBFS.</p>
+""" + code("""
+normalized = sound_rs.normalize(audio, 0.9)
+assert abs(sound_rs.peak(normalized) - 0.9) < 1e-6
+""") + """
+<h2 id="peak">peak</h2>
+""" + code("""
+sound_rs.peak(audio) -> float
+""") + """
+<p>Returns the maximum absolute sample across every frame and channel as a Python float
+(<code>0.0</code> for empty audio). Finite input is required; NaN or infinity raises
+<code>SoundRsError(code="usage")</code>. This is a peak sample magnitude, not dBFS: convert
+with <code>20 * log10(peak)</code> if needed.</p>
+""" + code("""
+import math
+import sound_rs
+
+level = sound_rs.peak(audio)
+print(level, 20 * math.log10(level) if level else "-inf")
+""") + """
+<h2 id="rms">rms</h2>
+""" + code("""
+sound_rs.rms(audio) -> float
+""") + """
+<p>Returns the root mean square of all samples across every frame and channel,
+<code>sqrt(mean(sample²))</code>, accumulated in f64 for stability and returned as a Python
+float. Empty audio and silence return <code>0.0</code>. Non-finite input raises
+<code>SoundRsError(code="usage")</code>. RMS is an aggregate across channels, not a loudness
+standard (LUFS) and not a per-channel array.</p>
+""" + code("""
+print(sound_rs.rms(audio))
+""") + """
 <h2 id="list-devices">list_devices</h2>
 """ + code("""
 sound_rs.list_devices() -> list[tuple[int, str, bool]]
@@ -1250,10 +1379,28 @@ the wheel. Nothing is spawned as a subprocess and no ffmpeg binary is needed. Us
 get a float32 NumPy array.</p>
 
 <h2 id="pydub">Is sound_rs a pydub replacement?</h2>
-<p>For playback and decoding, yes — and it does not need ffmpeg. The trade is that sound_rs
-does not cut, mix or export MP3/FLAC; it writes WAV (PCM16, PCM24, float32). For major
-editing workflows pydub with ffmpeg remains the right tool. For the common cases see the
-<a href="migration.html#pydub">pydub migration recipe</a>.</p>
+<p>For playback, decoding, recording, WAV output and single-clip editing, yes — and it does
+not need ffmpeg. <code>trim</code>, <code>join</code>, <code>gain</code>, <code>fade</code>,
+<code>normalize</code>, <code>peak</code> and <code>rms</code> cover the common cut and level
+jobs. The trade is no multitrack mixing/effects chain and no MP3/FLAC export; it writes WAV
+(PCM16, PCM24, float32). For those workflows pydub or a DAW with ffmpeg remains the right
+tool. For the common cases see the
+<a href="migration.html#pydub">pydub migration recipe</a> and
+<a href="editing.html">Editing and levels</a>.</p>
+
+<h2 id="edit">How do I trim, fade or normalize audio in Python?</h2>
+""" + code("""
+import sound_rs
+
+audio, rate = sound_rs.load("track.flac")
+clip = sound_rs.trim(audio, int(5 * rate), int(20 * rate))   # frames
+clip = sound_rs.fade(clip, int(0.25 * rate), int(1 * rate))  # linear, frame counts
+clip = sound_rs.normalize(clip, 0.9)                         # peak to 0.9
+sound_rs.write("clip.wav", clip, rate, subtype="pcm24")
+""") + """
+<p>All editing helpers work in frames, return new float32 arrays with the same shape layout
+and reject non-finite samples with <code>SoundRsError(code="usage")</code>. See
+<a href="editing.html">Editing and levels</a>.</p>
 
 <h2 id="convert">How do I convert an audio file to WAV?</h2>
 """ + code("""
@@ -1280,6 +1427,25 @@ page(
     """
 <p class="kicker">12 · Reference</p>
 <h1>Changelog</h1>
+<h2 id="v090">0.9.0</h2>
+<p class="kicker">Editing and level analysis</p>
+<ul>
+  <li>New frame-first editing and level helpers on float32 arrays: <code>trim</code>,
+      <code>join</code>, <code>gain</code> (amplitude dB, <code>10 ** (db / 20)</code>),
+      <code>fade</code> (linear, exact endpoints), <code>normalize</code> (linear target peak),
+      <code>peak</code> and <code>rms</code> (f64 accumulation).</li>
+  <li>Explicit contract: frame counts, new arrays (inputs never mutated), 1D/2D shape
+      preservation, <code>join</code> channel-count checks, finite-sample validation with
+      <code>SoundRsError(code="usage")</code>, empty/silent handling and float64
+      <code>TypeError</code>. Bulk work releases the GIL after the input copy.</li>
+  <li>Docs: new <a href="editing.html">Editing and levels</a> guide, API reference entries,
+      guarantees, quickstart and FAQ editing recipes; updated comparison, migration,
+      README and roadmap. Still no mixing/effects chain and no MP3/FLAC export.</li>
+  <li>Tests: 7 Rust unit tests for editing math/boundaries and 9 Python boundary/integration
+      tests (shape, ownership, non-contiguous arrays, validation, WAV round-trip).</li>
+  <li>Status and evidence for the earlier review points:
+      <a href="https://github.com/Neksand/sound_rs/blob/master/docs/reports/0.9.0-report.md">0.9.0 report</a>.</li>
+</ul>
 <h2 id="v082">0.8.2</h2>
 <p class="kicker">Dependency security update</p>
 <ul>
@@ -1863,6 +2029,150 @@ the GIL after Python array preparation. Incremental writing and compressed outpu
 )
 
 page(
+    "editing.html",
+    "Editing and levels",
+    "Frame-first audio editing in Python with sound_rs: trim, join, gain in dB, linear fade, normalize, peak and RMS — shape preservation, validation and worked examples.",
+    """
+<p class="kicker">10 · Guides</p>
+<h1>Editing and levels</h1>
+<p class="lead">Seven frame-first helpers for float32 arrays: trim, join, gain, fade,
+normalize, peak and rms. Explicit units, new arrays, no hidden mutation, finite-input
+validation.</p>
+
+<h2 id="model">The model</h2>
+<ul>
+  <li><strong>Inputs</strong> are float32 arrays in the layout <code>load</code> returns:
+      1D mono <code>(frames,)</code> or 2D <code>(frames, channels)</code>. A 3D array, an
+      integer/float64 array or a non-array raises <code>TypeError</code>.</li>
+  <li><strong>Units are frames.</strong> Lengths and indices are frame counts, not seconds.
+      Convert with <code>int(seconds * rate)</code> when you have a rate.</li>
+  <li><strong>Ownership:</strong> every helper returns a new array and never modifies its
+      inputs. 1D input stays 1D; 2D input stays 2D. <code>join</code> returns 1D only when
+      every input is 1D.</li>
+  <li><strong>Validation:</strong> non-finite samples (NaN or ±Inf) anywhere in the input,
+      invalid ranges, invalid gains or invalid targets raise
+      <code>SoundRsError(code="usage")</code>. Float64 arrays remain a <code>TypeError</code>.</li>
+  <li><strong>Empty audio is valid</strong> for trim, fade, gain and normalize (they return
+      an empty array with the right shape); <code>peak</code> and <code>rms</code> return
+      <code>0.0</code>. <code>join([])</code> is a usage error.</li>
+  <li><strong>Bulk work releases the GIL</strong> after the array is copied into Rust.</li>
+</ul>
+<table>
+  <tr><th>Function</th><th>Result</th><th>Changes input?</th></tr>
+  <tr><td class="num">trim(audio, start=0, end=None)</td><td>new array, same layout</td><td>no</td></tr>
+  <tr><td class="num">join(arrays)</td><td>new array, 1D or 2D by inputs</td><td>no</td></tr>
+  <tr><td class="num">gain(audio, db)</td><td>new array, same layout</td><td>no</td></tr>
+  <tr><td class="num">fade(audio, fade_in=0, fade_out=0)</td><td>new array, same layout</td><td>no</td></tr>
+  <tr><td class="num">normalize(audio, target_peak=1.0)</td><td>new array, same layout</td><td>no</td></tr>
+  <tr><td class="num">peak(audio)</td><td>float, max |sample|</td><td>no</td></tr>
+  <tr><td class="num">rms(audio)</td><td>float, root mean square</td><td>no</td></tr>
+</table>
+
+<h2 id="trim">trim</h2>
+<p><code>trim(audio, start=0, end=None)</code> keeps the half-open frame range
+<code>[start, end)</code>; <code>end</code> defaults to the frame count. The range must satisfy
+<code>0 &lt;= start &lt;= end &lt;= frames</code>. Empty ranges are valid and preserve the
+channel count.</p>
+""" + code("""
+import sound_rs
+
+audio, rate = sound_rs.load("interview.flac")
+intro = sound_rs.trim(audio, 0, int(5 * rate))            # first 5 s
+answer = sound_rs.trim(audio, int(12.5 * rate), int(30 * rate))
+print(intro.shape, answer.shape)
+""") + """
+<h2 id="join">join</h2>
+<p><code>join([clip_a, clip_b, ...])</code> concatenates clips in order. All inputs must have
+the same channel count; a 1D mono clip and a <code>(frames, 1)</code> array share channel
+count 1. The result is 1D only when every input is 1D, otherwise 2D
+<code>(total_frames, channels)</code>.</p>
+""" + code("""
+intro = sound_rs.fade(intro, int(0.3 * rate), int(0.5 * rate))
+answer = sound_rs.fade(answer, int(0.2 * rate), int(0.5 * rate))
+episode = sound_rs.join([intro, answer])
+print(episode.shape, len(episode) == len(intro) + len(answer))
+""") + warn(
+        "Channel counts must match",
+        "Joining a 2-channel array with a 3-channel array, or an empty list, raises "
+        "<code>SoundRsError(code=\"usage\")</code>.",
+    ) + """
+<h2 id="gain">gain</h2>
+<p><code>gain(audio, db)</code> multiplies every sample by <code>10 ** (db / 20)</code>,
+i.e. amplitude decibels. <code>+6.02 dB</code> doubles, <code>−6.02 dB</code> halves and
+<code>0 dB</code> returns a copy. There is no clipping in the helper; samples outside −1…1
+are clipped only when <code>write()</code> encodes integer WAV. Non-finite <code>db</code> or
+a result that would overflow float32 raises <code>usage</code>.</p>
+""" + code("""
+quieter = sound_rs.gain(episode, -3.0)      # −3 dB
+""") + """
+<h2 id="fade">fade</h2>
+<p><code>fade(audio, fade_in=0, fade_out=0)</code> applies a linear fade over the first
+<code>fade_in</code> and last <code>fade_out</code> frames. The two lengths must not overlap:
+<code>fade_in + fade_out &lt;= frames</code>. For <code>N &gt; 1</code> frames the factors are
+<code>i / (N − 1)</code> for fade-in and <code>(N − 1 − k) / (N − 1)</code> for fade-out, so
+both curves hit exactly <code>0</code> and <code>1</code>. A one-frame fade mutes that frame.
+All channels share the same frame factor.</p>
+""" + code("""
+faded = sound_rs.fade(episode, int(0.25 * rate), int(1.0 * rate))
+""") + """
+<h2 id="normalize">normalize</h2>
+<p><code>normalize(audio, target_peak=1.0)</code> scales by one factor so the largest absolute
+sample equals <code>target_peak</code> (linear amplitude). Silent audio has peak 0 and is
+returned unchanged as a copy; no division by zero occurs. The default target is full scale
+1.0; <code>0.9</code> leaves headroom and <code>10 ** (-1 / 20)</code> is −1 dBFS.
+<code>target_peak</code> must be finite and positive in the float32 range.</p>
+""" + code("""
+balanced = sound_rs.normalize(episode, 0.9)
+""") + """
+<h2 id="levels">peak and rms</h2>
+<p><code>peak(audio)</code> returns the maximum absolute sample across every frame and
+channel; <code>rms(audio)</code> returns <code>sqrt(mean(sample²))</code> over all samples,
+accumulated in f64 for stability. Both return a Python float, <code>0.0</code> for empty
+audio, and raise <code>usage</code> for non-finite input. They are sample level measurements,
+not a loudness standard (LUFS) and not per-channel arrays.</p>
+""" + code("""
+import math
+import sound_rs
+
+peak = sound_rs.peak(balanced)
+rms = sound_rs.rms(balanced)
+print(peak, rms, 20 * math.log10(peak) if peak else float("-inf"))
+""") + note(
+        "dBFS conversion",
+        "<code>peak</code> and <code>rms</code> are linear amplitudes. Convert to dBFS with "
+        "<code>20 * log10(value)</code> in your own code when needed.",
+    ) + """
+<h2 id="workflow">A complete edit</h2>
+""" + code("""
+import sound_rs
+
+audio, rate = sound_rs.load("raw.flac")                       # (frames, channels)
+a = sound_rs.trim(audio, int(2 * rate), int(9 * rate))
+b = sound_rs.trim(audio, int(15 * rate), int(20 * rate))
+clip = sound_rs.join([a, b])
+clip = sound_rs.fade(clip, int(0.3 * rate), int(0.8 * rate))
+clip = sound_rs.gain(clip, -1.5)
+clip = sound_rs.normalize(clip, 0.9)
+print(clip.dtype, clip.shape, sound_rs.peak(clip), sound_rs.rms(clip))
+sound_rs.write("edit.wav", clip, rate, subtype="pcm24")
+""") + """
+<h2 id="limits">What editing does not cover</h2>
+<ul>
+  <li><strong>Whole array in memory.</strong> These helpers operate on decoded float32 arrays;
+      there is no streaming editor and no incremental WAV writer yet.</li>
+  <li><strong>No mixing, effects, time-stretch/pitch or filtering.</strong> Only linear
+      fade, gain, trim, join, normalize and level measurement.</li>
+  <li><strong>WAV output only.</strong> Compression to MP3/FLAC is not included; see
+      <a href="writing.html">Writing WAV files</a> and <a href="formats.html">Formats</a>.</li>
+  <li><strong>No atomic file writes.</strong> Editing returns arrays; writing them follows the
+      <a href="writing.html#errors">write validation and failure rules</a>.</li>
+</ul>
+<p>API signatures are in the <a href="api.html#trim">API reference</a>. For migration from
+other libraries see <a href="migration.html#pydub">Coming from pydub</a>.</p>
+""",
+)
+
+page(
     "guarantees.html",
     "Guarantees",
     "sound_rs error contracts, thread ownership, regression checks, memory limits and the boundaries of device and security validation.",
@@ -1933,6 +2243,31 @@ is detected or that decoder output is bit-identical across CPUs and dependency v
   <li>The committed MP3 fixture aligns with ffmpeg at lag 0; the historical minimp3 run had a
       47-sample offset. WAV/FLAC PCM is identical, and AAC agrees within 8·10⁻⁸ on the fixture.
       These are fixture results, not universal codec guarantees.</li>
+</ul>
+
+<h2 id="editing">Editing and levels</h2>
+<ul>
+  <li><strong>Units:</strong> lengths and indices are frames. <code>trim</code> uses the
+      half-open range <code>[start, end)</code> with
+      <code>0 &lt;= start &lt;= end &lt;= frames</code>; <code>fade</code> lengths must be
+      non-negative and sum to at most the frame count.</li>
+  <li><strong>Ownership and shape:</strong> every helper returns a new float32 array and never
+      mutates its inputs. 1D mono stays 1D and 2D <code>(frames, channels)</code> stays 2D;
+      <code>join</code> returns 1D only when all inputs are 1D, and requires a matching
+      channel count across inputs.</li>
+  <li><strong>Empty and silent input:</strong> empty arrays are valid for trim, join members,
+      gain, fade and normalize; <code>peak</code> and <code>rms</code> return <code>0.0</code>.
+      <code>normalize</code> returns silent input unchanged as a copy and never divides by
+      zero. <code>join([])</code> is a <code>usage</code> error.</li>
+  <li><strong>Finite samples:</strong> NaN and ±Infinity anywhere in an editing input raise
+      <code>SoundRsError(code="usage")</code>. Float64 and other non-float32 arrays raise
+      <code>TypeError</code>. <code>gain</code> uses amplitude decibels
+      (<code>10 ** (db / 20)</code>); <code>normalize</code> takes a finite positive linear
+      <code>target_peak</code> representable in float32; <code>rms</code> accumulates in f64.</li>
+  <li><strong>Memory:</strong> editing works on whole decoded arrays and returns new arrays;
+      it is not a streaming editor and adds no constant-memory claim. Bulk arithmetic releases
+      the GIL after copying the input. There are no effects, mixing graph or compressed-format
+      export.</li>
 </ul>
 
 <h2 id="not">What is not promised</h2>

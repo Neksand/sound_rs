@@ -101,7 +101,21 @@ MP3, FLAC, WAV, OGG/Vorbis, M4A/AAC/ALAC, Opus, AIFF and CAF decoders are compil
 
 ## Is sound_rs a pydub replacement?
 
-For playback and decoding, yes — and it does not need ffmpeg. The trade is that sound_rs does not cut, mix or export MP3/FLAC; it writes WAV (PCM16, PCM24, float32). For major editing workflows pydub with ffmpeg remains the right tool. For the common cases see the [pydub migration recipe](migration.html#pydub).
+For playback, decoding, recording, WAV output and single-clip editing, yes — and it does not need ffmpeg. `trim`, `join`, `gain`, `fade`, `normalize`, `peak` and `rms` cover the common cut and level jobs. The trade is no multitrack mixing/effects chain and no MP3/FLAC export; it writes WAV (PCM16, PCM24, float32). For those workflows pydub or a DAW with ffmpeg remains the right tool. For the common cases see the [pydub migration recipe](migration.html#pydub) and [Editing and levels](editing.html).
+
+## How do I trim, fade or normalize audio in Python?
+
+```
+import sound_rs
+
+audio, rate = sound_rs.load("track.flac")
+clip = sound_rs.trim(audio, int(5 * rate), int(20 * rate))   # frames
+clip = sound_rs.fade(clip, int(0.25 * rate), int(1 * rate))  # linear, frame counts
+clip = sound_rs.normalize(clip, 0.9)                         # peak to 0.9
+sound_rs.write("clip.wav", clip, rate, subtype="pcm24")
+```
+
+All editing helpers work in frames, return new float32 arrays with the same shape layout and reject non-finite samples with `SoundRsError(code="usage")`. See [Editing and levels](editing.html).
 
 ## How do I convert an audio file to WAV?
 

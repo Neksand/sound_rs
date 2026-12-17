@@ -159,6 +159,110 @@ sound_rs.load_bytes(data: bytes) -> tuple[numpy.ndarray, int]
 
 Decodes bytes to a float32 `(frames, channels)` array and its sample rate. AAC-in-MP4 priming is read from the buffer's edit list. MP3 uses the same Symphonia path as a full-file `load`. Malformed data can raise `SoundRsError(code="format")`; an unexpected EOF may yield a decodable prefix.
 
+## trim
+
+```
+sound_rs.trim(audio, start: int = 0, end: int | None = None) -> numpy.ndarray
+```
+
+Keeps the half-open frame range `[start, end)` of a float32 array. `start` and `end` are frame indices, not seconds, and `end` defaults to the frame count. Returns a new array with the same shape layout as the input: 1D stays 1D, 2D `(frames, channels)` stays 2D. The input is never modified.
+
+The range must satisfy `0 <= start <= end <= frames`; an empty range is valid and keeps the channel count. Negative or out-of-range indices and non-finite samples raise `SoundRsError(code="usage")`; float64 input raises `TypeError`. For timed cuts, convert with `int(seconds * rate)`.
+
+```
+audio, rate = sound_rs.load("music.flac")
+clip = sound_rs.trim(audio, int(10 * rate), int(30 * rate))
+print(clip.shape)                          # (frame count, channels)
+```
+
+## join
+
+```
+sound_rs.join(arrays: Sequence[numpy.ndarray]) -> numpy.ndarray
+```
+
+Concatenates float32 arrays in order. Each input is 1D mono or 2D `(frames, channels)`; every input must have the same channel count, which is what lets a 1D mono clip join a `(frames, 1)` array. The result is 1D only when every input is 1D, otherwise 2D `(sum of frames, channels)`. It is a new array; inputs are never modified.
+
+An empty sequence or mismatched channel counts raise `SoundRsError(code="usage")`, as do non-finite samples. Empty clips are allowed and contribute zero frames.
+
+```
+intro = sound_rs.fade(sound_rs.trim(audio, 0, rate), 0, rate // 4)
+outro = sound_rs.fade(sound_rs.trim(audio, 2 * rate, 3 * rate), rate // 4, rate)
+clip = sound_rs.join([intro, outro])
+```
+
+## gain
+
+```
+sound_rs.gain(audio, db: float) -> numpy.ndarray
+```
+
+Applies a gain change in decibels — amplitude dB, so every sample is multiplied by `10 ** (db / 20)`. `db = 0` returns a copy, `+6.02` is about 2× and `-6.02` about 0.5×. The value does not change the shape or mutate the input, and there is no clamping here; `write` clips to −1…1 when saving.
+
+`db` and input samples must be finite, and the result must stay finite in float32; otherwise `SoundRsError(code="usage")`.
+
+```
+quieter = sound_rs.gain(audio, -3.0)       # −3 dB
+assert sound_rs.peak(quieter) < sound_rs.peak(audio)
+```
+
+## fade
+
+```
+sound_rs.fade(audio, fade_in: int = 0, fade_out: int = 0) -> numpy.ndarray
+```
+
+Applies a linear fade over the first `fade_in` frames and the last `fade_out` frames. Both lengths are frame counts; `fade_in + fade_out` must not exceed the frame count. The curve reaches exactly 0 and 1: for a fade of `N > 1` frames the factors are `i / (N − 1)` for fade-in and `(N − 1 − k) / (N − 1)` for fade-out, so the first fade-in sample is 0 and the last faded sample is 0. A one-frame fade mutes that frame (`N = 1` gives factor 0).
+
+All channels of a frame use the same factor. Returns a new array preserving the input shape; negative lengths, overlapping fades and non-finite input raise `SoundRsError(code="usage")`.
+
+```
+clip = sound_rs.fade(audio, int(0.5 * rate), int(2 * rate))
+```
+
+## normalize
+
+```
+sound_rs.normalize(audio, target_peak: float = 1.0) -> numpy.ndarray
+```
+
+Scales the whole array by one factor so its largest absolute sample equals `target_peak` (linear amplitude, default `1.0`; values above 1 exceed full scale). Returns a new array with the same shape. Silent input (peak 0) and empty input are returned unchanged as a copy — normalization never divides by zero.
+
+`target_peak` must be finite and positive in the float32 range; invalid targets and non-finite input raise `SoundRsError(code="usage")`. Typical practice is a target just below full scale, such as `0.9` or roughly `10 ** (-1 / 20)` for −1 dBFS.
+
+```
+normalized = sound_rs.normalize(audio, 0.9)
+assert abs(sound_rs.peak(normalized) - 0.9) < 1e-6
+```
+
+## peak
+
+```
+sound_rs.peak(audio) -> float
+```
+
+Returns the maximum absolute sample across every frame and channel as a Python float (`0.0` for empty audio). Finite input is required; NaN or infinity raises `SoundRsError(code="usage")`. This is a peak sample magnitude, not dBFS: convert with `20 * log10(peak)` if needed.
+
+```
+import math
+import sound_rs
+
+level = sound_rs.peak(audio)
+print(level, 20 * math.log10(level) if level else "-inf")
+```
+
+## rms
+
+```
+sound_rs.rms(audio) -> float
+```
+
+Returns the root mean square of all samples across every frame and channel, `sqrt(mean(sample²))`, accumulated in f64 for stability and returned as a Python float. Empty audio and silence return `0.0`. Non-finite input raises `SoundRsError(code="usage")`. RMS is an aggregate across channels, not a loudness standard (LUFS) and not a per-channel array.
+
+```
+print(sound_rs.rms(audio))
+```
+
 ## list_devices
 
 ```

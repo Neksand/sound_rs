@@ -13,8 +13,8 @@
 sound_rs is a fast audio library with a Rust core and wheels for Linux, macOS and
 Windows. The decoders are compiled in, so there is no ffmpeg binary, no PortAudio
 install and no libsndfile to wire up. One package covers playback, a seekable
-`Player`, NumPy decoding with resampling, microphone recording, WAV writing, a
-`soundrs` CLI and an MCP server for coding agents.
+`Player`, NumPy decoding with resampling, microphone recording, WAV writing, frame-first
+editing and level analysis, a `soundrs` CLI and an MCP server for coding agents.
 
 ```bash
 pip install sound_rs
@@ -25,10 +25,12 @@ Works with Python 3.10+ (one stable-ABI wheel per platform).
 **Documentation:** [neksand.github.io/sound_rs](https://neksand.github.io/sound_rs/) — guides,
 API reference, CLI, benchmark methodology and [migration recipes](https://neksand.github.io/sound_rs/migration.html).
 
-**Latest release:** [0.8.2](https://github.com/Neksand/sound_rs/releases/tag/v0.8.2) — updates `serde_json` to 1.0.157
-for the December 2026 RustSec advisories (no API changes), on top of the
-[0.8.1](https://github.com/Neksand/sound_rs/releases/tag/v0.8.1) documentation refresh. [0.8.0](https://github.com/Neksand/sound_rs/releases/tag/v0.8.0) added
-Opus in Ogg and WebM on pure-Rust Symphonia 0.6, on top of `probe()`, the streaming `Decoder`, MCP and the `soundrs` CLI.
+**Latest release:** [0.9.0](https://github.com/Neksand/sound_rs/releases/tag/v0.9.0) — frame-first editing and
+level analysis: `trim`, `join`, `gain` (dB), `fade`, `normalize`, `peak` and `rms` with explicit
+frame units, new-array ownership and finite-input validation.
+[0.8.2](https://github.com/Neksand/sound_rs/releases/tag/v0.8.2) updated `serde_json` for December 2026 RustSec
+advisories; [0.8.1](https://github.com/Neksand/sound_rs/releases/tag/v0.8.1) refreshed the README and docs;
+[0.8.0](https://github.com/Neksand/sound_rs/releases/tag/v0.8.0) added Opus in Ogg and WebM.
 For coding agents: [llms.txt](https://neksand.github.io/sound_rs/llms.txt) and [AGENTS.md](https://github.com/Neksand/sound_rs/blob/master/AGENTS.md).
 
 ---
@@ -95,13 +97,15 @@ python examples/demo.py
 | Decode to NumPy + resample | yes, one call | decode only | via ffmpeg | no |
 | Python 3.13 / 3.14 | wheels | wheels | 0.25.1 (2021) needs `audioop-lts` | original unmaintained |
 | CLI + MCP for agents | yes | no | no | no |
-| Editing (cut, mix, export MP3) | **no** | no | yes (via ffmpeg) | no |
+| Editing (trim, join, gain, fade, normalize, levels) | **yes** | no | yes | no |
+| Mixing, effects, MP3/FLAC export | **no** | no | yes (via ffmpeg) | no |
 
-The design goal is the 90% job — **play, stream, decode, record and write audio
-reliably, with nothing to install** — rather than a DAW graph or an effects
-library. If you need cutting, mixing and MP3 export, pydub (with ffmpeg) is still
-the right tool; for playback, datasets, recording and WAV output, sound_rs
-replaces a stack of libraries with one wheel.
+The design goal is the 90% job — **play, stream, decode, record, edit and write audio
+reliably, with nothing to install** — rather than a DAW graph or an effects library.
+Editing covers trim, join, gain in dB, linear fade, normalize and peak/RMS levels on
+float32 arrays. If you need multitrack mixing, effects or MP3/FLAC export, pydub (with
+ffmpeg) is still the right tool; for playback, datasets, recording, WAV output and
+single-clip editing, sound_rs replaces a stack of libraries with one wheel.
 
 ---
 
@@ -166,6 +170,9 @@ python bench/run.py --compare --no-audio   # device-free subset
   and device faults raise an error instead of returning an incomplete successful take
 - **Writing:** `write(path, audio, rate, subtype=)` saves WAV as PCM16, PCM24 or float32;
   `write_bytes` returns the same WAV without touching disk. Encoding releases the GIL
+- **Editing and levels:** `trim`, `join`, `gain(db)`, `fade`, `normalize`, `peak`, `rms` —
+  frame counts, new arrays (inputs never mutated), 1D/2D shape preserved, non-finite input
+  rejected with `sound_rs.SoundRsError(code="usage")`
 - **Queues and live input:** `Player.enqueue(path)` chains tracks; `begin_feed/feed` push
   samples from Python with backpressure. Queueing requires a file source; feed timeouts
   measure lack of progress, and `wait()` includes the final audio drain
@@ -308,6 +315,25 @@ sound_rs.play_array(np.stack([left, right]), rate)       # 2D, channels first
 sound_rs.play_sine_wave(440.0, 1.0, 44100)
 ```
 
+### Edit and measure
+
+```python
+import sound_rs
+
+audio, rate = sound_rs.load("music.flac")                    # (frames, channels) float32
+clip = sound_rs.trim(audio, int(10 * rate), int(30 * rate))  # frame range, not seconds
+clip = sound_rs.fade(clip, int(0.5 * rate), int(2 * rate))   # linear fade in / out
+clip = sound_rs.gain(clip, -1.5)                             # amplitude dB: 10 ** (db / 20)
+clip = sound_rs.normalize(clip, 0.9)                         # peak to 0.9 full scale
+print(sound_rs.peak(clip), sound_rs.rms(clip))               # linear levels (0.0 if empty)
+sound_rs.write("clip.wav", clip, rate, subtype="pcm24")
+
+long = sound_rs.join([sound_rs.trim(audio, 0, rate), clip])  # same channel count
+```
+
+Editing is frame-first and returns new arrays; inputs are never modified. Details and
+validation rules are in [Editing and levels](https://neksand.github.io/sound_rs/editing.html).
+
 ### Coming from another library?
 
 [Side-by-side migration recipes](https://neksand.github.io/sound_rs/migration.html) for
@@ -329,9 +355,10 @@ sounddevice, soundfile, pydub and playsound live in the docs.
 | ✅ 8 | Datasets | `load(..., sample_rate=16000, mono=True)`, parallel `load_many` |
 | ✅ 9 | Writing files | `write`, `Recorder.record_to`, PCM16/PCM24/float32 WAV |
 | ✅ 10 | Opus and metadata | Opus in Ogg/WebM, `probe()`, continuous fed resampling |
+| ✅ 11 | Editing and levels | Frame-first `trim`, `join`, `gain`, `fade`, `normalize`, `peak`, `rms` with explicit semantics and tests |
 | Under investigation | Hot-swap on disconnect | Requires device-backed recovery and cancellation tests on each OS |
-| Planned | Editing and level analysis | Frame-first slice/join/gain/fade/normalize/RMS/peak with numerical semantics |
 | Planned | Incremental disk recording | Bounded memory and correct WAV finalization on errors/cancel |
+| Planned | Mixing and effects | Multitrack mix, effects chain and compressed export; out of scope for now |
 | Under investigation | FFT/STFT, filters and synthesis | Independent numerical references and documented axes/latency |
 
 The [implementation plan](https://github.com/Neksand/sound_rs/blob/master/docs/IMPLEMENTATION_PLAN.md) gives acceptance criteria. The

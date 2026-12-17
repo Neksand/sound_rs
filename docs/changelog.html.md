@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.0
+
+- New frame-first editing and level helpers on float32 arrays: `trim`, `join`, `gain` (amplitude dB, `10 ** (db / 20)`), `fade` (linear, exact endpoints), `normalize` (linear target peak), `peak` and `rms` (f64 accumulation).
+
+- Explicit contract: frame counts, new arrays (inputs never mutated), 1D/2D shape preservation, `join` channel-count checks, finite-sample validation with `SoundRsError(code="usage")`, empty/silent handling and float64 `TypeError`. Bulk work releases the GIL after the input copy.
+
+- Docs: new [Editing and levels](editing.html) guide, API reference entries, guarantees, quickstart and FAQ editing recipes; updated comparison, migration, README and roadmap. Still no mixing/effects chain and no MP3/FLAC export.
+
+- Tests: 7 Rust unit tests for editing math/boundaries and 9 Python boundary/integration tests (shape, ownership, non-contiguous arrays, validation, WAV round-trip).
+
+- Status and evidence for the earlier review points: [0.9.0 report](https://github.com/Neksand/sound_rs/blob/master/docs/reports/0.9.0-report.md).
+
 ## 0.8.2
 
 - Updated `serde_json` from 1.0.154 to 1.0.157 for the December 2026 RustSec advisories (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659). No public API or behavior changes.

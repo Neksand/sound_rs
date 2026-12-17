@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Quickstart — sound_rs docs</title>
-<meta name="description" content="The five things most sound_rs code does: play a file, control it, play an array, read metadata, decode to NumPy.">
+<meta name="description" content="Playback, arrays, metadata, decoding and editing recipes with sound_rs. Each one runs as written.">
 <meta name="author" content="Nurassyl Mussainov">
 <meta name="theme-color" content="#08090b">
 <link rel="canonical" href="https://neksand.github.io/sound_rs/quickstart.html">
@@ -13,7 +13,7 @@
 <meta property="og:site_name" content="sound_rs docs">
 <meta property="og:url" content="https://neksand.github.io/sound_rs/quickstart.html">
 <meta property="og:title" content="Quickstart — sound_rs docs">
-<meta property="og:description" content="The five things most sound_rs code does: play a file, control it, play an array, read metadata, decode to NumPy.">
+<meta property="og:description" content="Playback, arrays, metadata, decoding and editing recipes with sound_rs. Each one runs as written.">
 <meta property="og:type" content="article">
 <meta property="og:image" content="https://neksand.github.io/sound_rs/assets/card.png">
 <meta property="og:image:width" content="1200">
@@ -21,7 +21,7 @@
 <meta property="og:image:alt" content="sound_rs — audio for Python, without ffmpeg">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Quickstart — sound_rs docs">
-<meta name="twitter:description" content="The five things most sound_rs code does: play a file, control it, play an array, read metadata, decode to NumPy.">
+<meta name="twitter:description" content="Playback, arrays, metadata, decoding and editing recipes with sound_rs. Each one runs as written.">
 <meta name="twitter:image" content="https://neksand.github.io/sound_rs/assets/card.png">
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "sound_rs", "applicationCategory": "DeveloperApplication", "operatingSystem": "Linux, macOS, Windows", "programmingLanguage": "Python", "license": "https://opensource.org/licenses/MIT", "url": "https://neksand.github.io/sound_rs/", "downloadUrl": "https://pypi.org/project/sound-rs/", "sameAs": ["https://github.com/Neksand/sound_rs", "https://pypi.org/project/sound-rs/"], "description": "Fast Rust audio for Python: play, stream, decode, record and write MP3, FLAC, WAV, M4A and Opus without ffmpeg.", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}</script>
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
@@ -32,7 +32,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <a class="brand" href="index.html">sound<span>_rs</span></a>
-  <span class="ver">v0.8.2</span>
+  <span class="ver">v0.9.0</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -40,12 +40,12 @@
   </nav>
 </header>
 <div class="shell">
-  <nav class="side" aria-label="Documentation"><details open><summary>Contents</summary><div class="side-body"><h2>Start</h2><a href="index.html">Overview</a><a href="install.html">Installation</a><a href="quickstart.html" aria-current="page">Quickstart</a><a href="cli.html">Command line</a><h2>Guides</h2><a href="player.html">The player</a><a href="streaming.html">Streaming and memory</a><a href="formats.html">Formats and gapless</a><a href="numpy.html">NumPy and arrays</a><a href="datasets.html">Datasets and ML</a><a href="recording.html">Recording</a><a href="writing.html">Writing WAV files</a><a href="migration.html">Migrating from other libraries</a><h2>Reference</h2><a href="api.html">API reference</a><a href="benchmarks.html">Benchmarks</a><a href="guarantees.html">Guarantees</a><a href="faq.html">Troubleshooting</a><a href="changelog.html">Changelog</a></div></details></nav>
+  <nav class="side" aria-label="Documentation"><details open><summary>Contents</summary><div class="side-body"><h2>Start</h2><a href="index.html">Overview</a><a href="install.html">Installation</a><a href="quickstart.html" aria-current="page">Quickstart</a><a href="cli.html">Command line</a><h2>Guides</h2><a href="player.html">The player</a><a href="streaming.html">Streaming and memory</a><a href="formats.html">Formats and gapless</a><a href="numpy.html">NumPy and arrays</a><a href="datasets.html">Datasets and ML</a><a href="recording.html">Recording</a><a href="writing.html">Writing WAV files</a><a href="editing.html">Editing and levels</a><a href="migration.html">Migrating from other libraries</a><h2>Reference</h2><a href="api.html">API reference</a><a href="benchmarks.html">Benchmarks</a><a href="guarantees.html">Guarantees</a><a href="faq.html">Troubleshooting</a><a href="changelog.html">Changelog</a></div></details></nav>
   <main id="main">
 
 <p class="kicker">02 · Start</p>
 <h1>Quickstart</h1>
-<p class="lead">Five recipes. Each one runs as written.</p>
+<p class="lead">Recipes. Each one runs as written.</p>
 
 <h2 id="play">Play a file</h2>
 <pre data-lang=""><code><span class="tok-key">import</span> sound_rs
@@ -101,14 +101,26 @@ clips = sound_rs.load_many([<span class="tok-str">&quot;a.flac&quot;</span>, <sp
     print((<span class="tok-str">&quot;*&quot;</span> <span class="tok-key">if</span> is_default <span class="tok-key">else</span> <span class="tok-str">&quot; &quot;</span>), index, name)
 
 sound_rs.play_audio(<span class="tok-str">&quot;music.mp3&quot;</span>, device=<span class="tok-str">&quot;MacBook Pro Speakers&quot;</span>)</code></pre>
+<h2 id="edit">Trim, fade and normalize</h2>
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
+
+audio, rate = sound_rs.load(<span class="tok-str">&quot;music.flac&quot;</span>)               <span class="tok-com"># float32 (frames, channels)</span>
+clip = sound_rs.trim(audio, int(<span class="tok-num">10</span> * rate), int(<span class="tok-num">30</span> * rate))   <span class="tok-com"># frames, not seconds</span>
+clip = sound_rs.fade(clip, int(<span class="tok-num">0.5</span> * rate), int(<span class="tok-num">2</span> * rate))    <span class="tok-com"># fade in / out</span>
+clip = sound_rs.normalize(clip, <span class="tok-num">0.9</span>)                     <span class="tok-com"># peak to 0.9 full scale</span>
+print(sound_rs.peak(clip), sound_rs.rms(clip))           <span class="tok-com"># level analysis</span>
+sound_rs.write(<span class="tok-str">&quot;clip.wav&quot;</span>, clip, rate, subtype=<span class="tok-str">&quot;pcm24&quot;</span>)</code></pre>
+<p>Editing helpers take and return float32 arrays, use frame counts, and never modify
+their inputs. <a href="editing.html">Editing and levels</a> covers join, gain in dB, empty
+inputs and validation.</p>
 <p>Continue with <a href="player.html">The player</a>.</p>
 
 <div class="next"><a href="install.html">← Installation</a><a href="cli.html">Command line →</a></div>
   </main>
-  <aside class="toc"><h2>On this page</h2><a href="#play">Play a file</a><a href="#player">Play with controls</a><a href="#arrays">Play a NumPy array</a><a href="#inspect">Inspect a file</a><a href="#decode">Decode to NumPy</a><a href="#batch">Decode many files</a><a href="#devices">Choose a device</a></aside>
+  <aside class="toc"><h2>On this page</h2><a href="#play">Play a file</a><a href="#player">Play with controls</a><a href="#arrays">Play a NumPy array</a><a href="#inspect">Inspect a file</a><a href="#decode">Decode to NumPy</a><a href="#batch">Decode many files</a><a href="#devices">Choose a device</a><a href="#edit">Trim, fade and normalize</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.8.2 — MIT</span>
+  <span>sound_rs v0.9.0 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

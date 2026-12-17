@@ -1,6 +1,6 @@
 # Audio for Python, without ffmpeg.
 
-sound_rs plays, streams, decodes, records and writes the audio formats people actually have — MP3, FLAC, WAV, OGG/Vorbis, M4A/AAC/ALAC, Opus in Ogg/WebM, AIFF and CAF — from a single wheel. The decoders are compiled in: no ffmpeg binary, no PortAudio install, no libsndfile. Linux wheels bundle the ALSA runtime, and array APIs need NumPy.
+sound_rs plays, streams, decodes, records, writes and edits the audio formats people actually have — MP3, FLAC, WAV, OGG/Vorbis, M4A/AAC/ALAC, Opus in Ogg/WebM, AIFF and CAF — from a single wheel. The decoders are compiled in: no ffmpeg binary, no PortAudio install, no libsndfile. Linux wheels bundle the ALSA runtime, and array APIs need NumPy.
 
 MP3FLACWAVOGGM4A/AACOpusAIFFCAF
 
@@ -29,9 +29,9 @@ with sound_rs.Player() as player:
 | Streaming playback, seek, pause | built in | custom OutputStream + queue | no seek; extra playback backend |
 | Recording | yes | yes | no |
 | Python 3.13 / 3.14 | wheels | wheels | 0.25.1 (2021) needs audioop-lts |
-| Editing / mixing | no | no | yes, via ffmpeg |
+| Editing / mixing | trim, join, gain, fade, normalize, peak/RMS | no | cut, mix, effects via ffmpeg |
 
-If you need cutting, mixing and MP3 export, pydub with ffmpeg is still the right tool. For playback, datasets, recording and WAV output, sound_rs replaces a stack of libraries with one wheel. [Migration recipes](migration.html) show the exact code swaps.
+If you need multitrack mixing, effects or MP3/FLAC export, pydub with ffmpeg is still the right tool. For playback, datasets, recording, WAV writing and frame-first editing with level analysis, sound_rs replaces a stack of libraries with one wheel. [Migration recipes](migration.html) show the exact code swaps.
 
 ## What it does
 
@@ -45,6 +45,8 @@ If you need cutting, mixing and MP3 export, pydub with ffmpeg is still the right
 
 - **Writing** WAV in PCM16, PCM24 or float32; save a recorded take in one call.
 
+- **Editing and levels** on float32 arrays: `trim`, `join`, `gain` (dB), `fade`, `normalize`, `peak` and `rms` — frame counts, new arrays, finite-input validation.
+
 - **Metadata** from the container header when complete, with decoding as a fallback.
 
 - **CLI and agents**: `soundrs info --json`, `soundrs convert` and an MCP stdio server.
@@ -53,19 +55,19 @@ If you need cutting, mixing and MP3 export, pydub with ffmpeg is still the right
 
 ## What it does not do
 
-No effects, editing, mixing graph or plugin system. If you need a DAW-style graph or cut-and-export workflows, this is the wrong tool; if you need to play, stream, load or record audio reliably, it is the right one. The [benchmark page](benchmarks.html) also says where it is slower than the alternatives.
+No multitrack mixing graph, effects chain, plugin system or compressed-format encoding. Editing covers trim, join, gain, fade, normalize and peak/RMS levels on float32 arrays; if you need a DAW-style graph, convolution or MP3 export, this is the wrong tool. If you need to play, stream, load, record, edit and save WAV reliably, it is the right one. The [benchmark page](benchmarks.html) also says where it is slower than the alternatives.
 
 ## Where to go next
 
 - [Installation](install.html) — platforms, wheels, Linux audio libraries.
 
-- [Quickstart](quickstart.html) — the five things most code does.
+- [Quickstart](quickstart.html) — the things most code does.
 
 - [Command line](cli.html) — `soundrs --help` without writing Python.
 
 - [The player](player.html) — controls, seeking, lifecycle.
 
-- [Recording](recording.html) and [writing WAV files](writing.html).
+- [Recording](recording.html), [writing WAV files](writing.html) and [editing and levels](editing.html).
 
 - [Migrating from sounddevice, soundfile, pydub or playsound](migration.html).
 

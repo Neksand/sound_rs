@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Editing and levels — sound_rs docs</title>
+<meta name="description" content="Frame-first audio editing in Python with sound_rs: trim, join, gain in dB, linear fade, normalize, peak and RMS — shape preservation, validation and worked examples.">
+<meta name="author" content="Nurassyl Mussainov">
+<meta name="theme-color" content="#08090b">
+<link rel="canonical" href="https://neksand.github.io/sound_rs/editing.html">
+<link rel="alternate" type="text/markdown" href="editing.html.md">
+<link rel="describedby" href="llms.txt">
+<meta property="og:site_name" content="sound_rs docs">
+<meta property="og:url" content="https://neksand.github.io/sound_rs/editing.html">
+<meta property="og:title" content="Editing and levels — sound_rs docs">
+<meta property="og:description" content="Frame-first audio editing in Python with sound_rs: trim, join, gain in dB, linear fade, normalize, peak and RMS — shape preservation, validation and worked examples.">
+<meta property="og:type" content="article">
+<meta property="og:image" content="https://neksand.github.io/sound_rs/assets/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="sound_rs — audio for Python, without ffmpeg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Editing and levels — sound_rs docs">
+<meta name="twitter:description" content="Frame-first audio editing in Python with sound_rs: trim, join, gain in dB, linear fade, normalize, peak and RMS — shape preservation, validation and worked examples.">
+<meta name="twitter:image" content="https://neksand.github.io/sound_rs/assets/card.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "sound_rs", "applicationCategory": "DeveloperApplication", "operatingSystem": "Linux, macOS, Windows", "programmingLanguage": "Python", "license": "https://opensource.org/licenses/MIT", "url": "https://neksand.github.io/sound_rs/", "downloadUrl": "https://pypi.org/project/sound-rs/", "sameAs": ["https://github.com/Neksand/sound_rs", "https://pypi.org/project/sound-rs/"], "description": "Fast Rust audio for Python: play, stream, decode, record and write MP3, FLAC, WAV, M4A and Opus without ffmpeg.", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}</script>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="index.html">sound<span>_rs</span></a>
+  <span class="ver">v0.9.0</span>
+  <nav aria-label="External">
+    <button type="button" data-search>Search <kbd>/</kbd></button>
+    <a href="https://pypi.org/project/sound-rs/">PyPI</a>
+    <a href="https://github.com/Neksand/sound_rs">GitHub</a>
+  </nav>
+</header>
+<div class="shell">
+  <nav class="side" aria-label="Documentation"><details open><summary>Contents</summary><div class="side-body"><h2>Start</h2><a href="index.html">Overview</a><a href="install.html">Installation</a><a href="quickstart.html">Quickstart</a><a href="cli.html">Command line</a><h2>Guides</h2><a href="player.html">The player</a><a href="streaming.html">Streaming and memory</a><a href="formats.html">Formats and gapless</a><a href="numpy.html">NumPy and arrays</a><a href="datasets.html">Datasets and ML</a><a href="recording.html">Recording</a><a href="writing.html">Writing WAV files</a><a href="editing.html" aria-current="page">Editing and levels</a><a href="migration.html">Migrating from other libraries</a><h2>Reference</h2><a href="api.html">API reference</a><a href="benchmarks.html">Benchmarks</a><a href="guarantees.html">Guarantees</a><a href="faq.html">Troubleshooting</a><a href="changelog.html">Changelog</a></div></details></nav>
+  <main id="main">
+
+<p class="kicker">10 · Guides</p>
+<h1>Editing and levels</h1>
+<p class="lead">Seven frame-first helpers for float32 arrays: trim, join, gain, fade,
+normalize, peak and rms. Explicit units, new arrays, no hidden mutation, finite-input
+validation.</p>
+
+<h2 id="model">The model</h2>
+<ul>
+  <li><strong>Inputs</strong> are float32 arrays in the layout <code>load</code> returns:
+      1D mono <code>(frames,)</code> or 2D <code>(frames, channels)</code>. A 3D array, an
+      integer/float64 array or a non-array raises <code>TypeError</code>.</li>
+  <li><strong>Units are frames.</strong> Lengths and indices are frame counts, not seconds.
+      Convert with <code>int(seconds * rate)</code> when you have a rate.</li>
+  <li><strong>Ownership:</strong> every helper returns a new array and never modifies its
+      inputs. 1D input stays 1D; 2D input stays 2D. <code>join</code> returns 1D only when
+      every input is 1D.</li>
+  <li><strong>Validation:</strong> non-finite samples (NaN or ±Inf) anywhere in the input,
+      invalid ranges, invalid gains or invalid targets raise
+      <code>SoundRsError(code="usage")</code>. Float64 arrays remain a <code>TypeError</code>.</li>
+  <li><strong>Empty audio is valid</strong> for trim, fade, gain and normalize (they return
+      an empty array with the right shape); <code>peak</code> and <code>rms</code> return
+      <code>0.0</code>. <code>join([])</code> is a usage error.</li>
+  <li><strong>Bulk work releases the GIL</strong> after the array is copied into Rust.</li>
+</ul>
+<table>
+  <tr><th>Function</th><th>Result</th><th>Changes input?</th></tr>
+  <tr><td class="num">trim(audio, start=0, end=None)</td><td>new array, same layout</td><td>no</td></tr>
+  <tr><td class="num">join(arrays)</td><td>new array, 1D or 2D by inputs</td><td>no</td></tr>
+  <tr><td class="num">gain(audio, db)</td><td>new array, same layout</td><td>no</td></tr>
+  <tr><td class="num">fade(audio, fade_in=0, fade_out=0)</td><td>new array, same layout</td><td>no</td></tr>
+  <tr><td class="num">normalize(audio, target_peak=1.0)</td><td>new array, same layout</td><td>no</td></tr>
+  <tr><td class="num">peak(audio)</td><td>float, max |sample|</td><td>no</td></tr>
+  <tr><td class="num">rms(audio)</td><td>float, root mean square</td><td>no</td></tr>
+</table>
+
+<h2 id="trim">trim</h2>
+<p><code>trim(audio, start=0, end=None)</code> keeps the half-open frame range
+<code>[start, end)</code>; <code>end</code> defaults to the frame count. The range must satisfy
+<code>0 &lt;= start &lt;= end &lt;= frames</code>. Empty ranges are valid and preserve the
+channel count.</p>
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
+
+audio, rate = sound_rs.load(<span class="tok-str">&quot;interview.flac&quot;</span>)
+intro = sound_rs.trim(audio, <span class="tok-num">0</span>, int(<span class="tok-num">5</span> * rate))            <span class="tok-com"># first 5 s</span>
+answer = sound_rs.trim(audio, int(<span class="tok-num">12.5</span> * rate), int(<span class="tok-num">30</span> * rate))
+print(intro.shape, answer.shape)</code></pre>
+<h2 id="join">join</h2>
+<p><code>join([clip_a, clip_b, ...])</code> concatenates clips in order. All inputs must have
+the same channel count; a 1D mono clip and a <code>(frames, 1)</code> array share channel
+count 1. The result is 1D only when every input is 1D, otherwise 2D
+<code>(total_frames, channels)</code>.</p>
+<pre data-lang=""><code>intro = sound_rs.fade(intro, int(<span class="tok-num">0.3</span> * rate), int(<span class="tok-num">0.5</span> * rate))
+answer = sound_rs.fade(answer, int(<span class="tok-num">0.2</span> * rate), int(<span class="tok-num">0.5</span> * rate))
+episode = sound_rs.join([intro, answer])
+print(episode.shape, len(episode) == len(intro) + len(answer))</code></pre><div class="warn"><b>Channel counts must match</b>Joining a 2-channel array with a 3-channel array, or an empty list, raises <code>SoundRsError(code="usage")</code>.</div>
+<h2 id="gain">gain</h2>
+<p><code>gain(audio, db)</code> multiplies every sample by <code>10 ** (db / 20)</code>,
+i.e. amplitude decibels. <code>+6.02 dB</code> doubles, <code>−6.02 dB</code> halves and
+<code>0 dB</code> returns a copy. There is no clipping in the helper; samples outside −1…1
+are clipped only when <code>write()</code> encodes integer WAV. Non-finite <code>db</code> or
+a result that would overflow float32 raises <code>usage</code>.</p>
+<pre data-lang=""><code>quieter = sound_rs.gain(episode, -<span class="tok-num">3.0</span>)      <span class="tok-com"># −3 dB</span></code></pre>
+<h2 id="fade">fade</h2>
+<p><code>fade(audio, fade_in=0, fade_out=0)</code> applies a linear fade over the first
+<code>fade_in</code> and last <code>fade_out</code> frames. The two lengths must not overlap:
+<code>fade_in + fade_out &lt;= frames</code>. For <code>N &gt; 1</code> frames the factors are
+<code>i / (N − 1)</code> for fade-in and <code>(N − 1 − k) / (N − 1)</code> for fade-out, so
+both curves hit exactly <code>0</code> and <code>1</code>. A one-frame fade mutes that frame.
+All channels share the same frame factor.</p>
+<pre data-lang=""><code>faded = sound_rs.fade(episode, int(<span class="tok-num">0.25</span> * rate), int(<span class="tok-num">1.0</span> * rate))</code></pre>
+<h2 id="normalize">normalize</h2>
+<p><code>normalize(audio, target_peak=1.0)</code> scales by one factor so the largest absolute
+sample equals <code>target_peak</code> (linear amplitude). Silent audio has peak 0 and is
+returned unchanged as a copy; no division by zero occurs. The default target is full scale
+1.0; <code>0.9</code> leaves headroom and <code>10 ** (-1 / 20)</code> is −1 dBFS.
+<code>target_peak</code> must be finite and positive in the float32 range.</p>
+<pre data-lang=""><code>balanced = sound_rs.normalize(episode, <span class="tok-num">0.9</span>)</code></pre>
+<h2 id="levels">peak and rms</h2>
+<p><code>peak(audio)</code> returns the maximum absolute sample across every frame and
+channel; <code>rms(audio)</code> returns <code>sqrt(mean(sample²))</code> over all samples,
+accumulated in f64 for stability. Both return a Python float, <code>0.0</code> for empty
+audio, and raise <code>usage</code> for non-finite input. They are sample level measurements,
+not a loudness standard (LUFS) and not per-channel arrays.</p>
+<pre data-lang=""><code><span class="tok-key">import</span> math
+<span class="tok-key">import</span> sound_rs
+
+peak = sound_rs.peak(balanced)
+rms = sound_rs.rms(balanced)
+print(peak, rms, <span class="tok-num">20</span> * math.log10(peak) <span class="tok-key">if</span> peak <span class="tok-key">else</span> float(<span class="tok-str">&quot;-inf&quot;</span>))</code></pre><div class="note"><b>dBFS conversion</b><code>peak</code> and <code>rms</code> are linear amplitudes. Convert to dBFS with <code>20 * log10(value)</code> in your own code when needed.</div>
+<h2 id="workflow">A complete edit</h2>
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
+
+audio, rate = sound_rs.load(<span class="tok-str">&quot;raw.flac&quot;</span>)                       <span class="tok-com"># (frames, channels)</span>
+a = sound_rs.trim(audio, int(<span class="tok-num">2</span> * rate), int(<span class="tok-num">9</span> * rate))
+b = sound_rs.trim(audio, int(<span class="tok-num">15</span> * rate), int(<span class="tok-num">20</span> * rate))
+clip = sound_rs.join([a, b])
+clip = sound_rs.fade(clip, int(<span class="tok-num">0.3</span> * rate), int(<span class="tok-num">0.8</span> * rate))
+clip = sound_rs.gain(clip, -<span class="tok-num">1.5</span>)
+clip = sound_rs.normalize(clip, <span class="tok-num">0.9</span>)
+print(clip.dtype, clip.shape, sound_rs.peak(clip), sound_rs.rms(clip))
+sound_rs.write(<span class="tok-str">&quot;edit.wav&quot;</span>, clip, rate, subtype=<span class="tok-str">&quot;pcm24&quot;</span>)</code></pre>
+<h2 id="limits">What editing does not cover</h2>
+<ul>
+  <li><strong>Whole array in memory.</strong> These helpers operate on decoded float32 arrays;
+      there is no streaming editor and no incremental WAV writer yet.</li>
+  <li><strong>No mixing, effects, time-stretch/pitch or filtering.</strong> Only linear
+      fade, gain, trim, join, normalize and level measurement.</li>
+  <li><strong>WAV output only.</strong> Compression to MP3/FLAC is not included; see
+      <a href="writing.html">Writing WAV files</a> and <a href="formats.html">Formats</a>.</li>
+  <li><strong>No atomic file writes.</strong> Editing returns arrays; writing them follows the
+      <a href="writing.html#errors">write validation and failure rules</a>.</li>
+</ul>
+<p>API signatures are in the <a href="api.html#trim">API reference</a>. For migration from
+other libraries see <a href="migration.html#pydub">Coming from pydub</a>.</p>
+
+<div class="next"><a href="writing.html">← Writing WAV files</a><a href="migration.html">Migrating from other libraries →</a></div>
+  </main>
+  <aside class="toc"><h2>On this page</h2><a href="#model">The model</a><a href="#trim">trim</a><a href="#join">join</a><a href="#gain">gain</a><a href="#fade">fade</a><a href="#normalize">normalize</a><a href="#levels">peak and rms</a><a href="#workflow">A complete edit</a><a href="#limits">What editing does not cover</a></aside>
+</div>
+<footer>
+  <span>sound_rs v0.9.0 — MIT</span>
+  <a href="https://github.com/Neksand/sound_rs">Source</a>
+  <a href="https://pypi.org/project/sound-rs/">PyPI</a>
+  <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>
+  <span class="spacer">Built without a build step</span>
+</footer>
+<dialog class="search" aria-label="Search documentation">
+  <input type="search" placeholder="Search docs — player, seek, flac, numpy…" aria-label="Search">
+  <ul></ul>
+</dialog>
+</body>
+</html>

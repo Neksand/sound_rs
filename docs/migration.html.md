@@ -51,7 +51,7 @@ import sound_rs
 sound_rs.play_audio("track.mp3")
 ```
 
-No subprocess, no temporary WAV, no ffmpeg install step for your users. Note that pydub's last release is 0.25.1 (March 2021), and it imports the removed `audioop` module on Python 3.13 unless you also install `audioop-lts`. The trade: pydub also does cutting, concatenation and compressed-format export, which sound_rs does not. Converting to WAV is `sound_rs.load()` followed by `sound_rs.write()`, or `soundrs convert in out.wav`.
+No subprocess, no temporary WAV, no ffmpeg install step for your users. Note that pydub's last release is 0.25.1 (March 2021), and it imports the removed `audioop` module on Python 3.13 unless you also install `audioop-lts`. sound_rs covers frame-first trim, join, gain in dB, fade, normalize and peak/RMS levels; the trade is no multitrack mixing/effects chain and no compressed-format export. Converting to WAV is `sound_rs.load()` followed by `sound_rs.write()`, or `soundrs convert in out.wav`.
 
 ## From playsound / simpleaudio
 
@@ -78,7 +78,8 @@ The wheel includes the same decoder families on each supported platform. The pla
 | Playback without loading | yes | no | no | yes (one-shot only) |
 | Seek, pause, position | yes | custom stream code | no | no |
 | Recording | yes | yes | no | no |
-| Editing (cut, mix, export) | no | no | yes | no |
+| Editing (trim, join, gain, fade, normalize, levels) | yes | no | yes | no |
+| Mixing, effects, compressed export | no | no | yes (ffmpeg) | no |
 | Platforms | 3, wheels | many, wheels | any with ffmpeg | varies |
 
 Still using one of them? The [FAQ](faq.html#play-mp3) covers the "play MP3 without ffmpeg" and "pydub replacement" questions in one place.

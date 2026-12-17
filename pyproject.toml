@@ -4,12 +4,13 @@ build-backend = "maturin"
 
 [project]
 name = "sound_rs"
-description = "Fast Rust audio for Python: play, stream, decode, record and write MP3, FLAC, WAV, M4A and Opus without ffmpeg"
+description = "Fast Rust audio for Python: play, stream, decode, record, edit and write MP3, FLAC, WAV, M4A and Opus without ffmpeg"
 requires-python = ">=3.10"
 keywords = [
     "audio", "playback", "player", "streaming", "recording", "microphone",
     "mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "webm", "aiff", "alac",
-    "audio-converter", "audio-recorder", "ffmpeg-free", "numpy", "resampling",
+    "audio-converter", "audio-recorder", "audio-editing", "trim", "fade",
+    "normalize", "rms", "ffmpeg-free", "numpy", "resampling",
     "rust", "pyo3", "cli", "mcp", "typed", "dsp",
 ]
 license = { text = "MIT" }
@@ -31,7 +32,9 @@ classifiers = [
     "Programming Language :: Python :: Implementation :: CPython",
     "Programming Language :: Rust",
     "Topic :: Multimedia :: Sound/Audio",
+    "Topic :: Multimedia :: Sound/Audio :: Analysis",
     "Topic :: Multimedia :: Sound/Audio :: Capture/Recording",
+    "Topic :: Multimedia :: Sound/Audio :: Editors",
     "Topic :: Multimedia :: Sound/Audio :: Players",
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Typing :: Typed",

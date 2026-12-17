@@ -5,7 +5,7 @@ Guidance for coding agents working on `sound_rs`. Humans: see `README.md`.
 ## What this is
 
 A Python audio library written in Rust (PyO3 + maturin): playback, streaming, recording,
-decoding to NumPy, and now WAV writing. No ffmpeg, no system decoders.
+decoding to NumPy, frame-first editing/levels and WAV writing. No ffmpeg, no system decoders.
 
 ## Layout
 
@@ -13,6 +13,7 @@ decoding to NumPy, and now WAV writing. No ffmpeg, no system decoders.
 |---|---|
 | `src/lib.rs` | module registration, most PyO3 functions, NumPy conversion, `SoundRsError` |
 | `src/audio.rs` | decoding (symphonia 0.6 + symphonia-opus), gapless trim, MP4 edit list, resampling (rubato), channel conversion |
+| `src/edit.rs` | frame-first array editing and levels: `trim`, `join`, `gain`, `fade`, `normalize`, `peak`, `rms` |
 | `src/player.rs` | the persistent output stream: `Player`, queue, fed streams, underruns |
 | `src/decoder.rs` | incremental `Decoder`: fixed-size blocks, optional resampling and mono |
 | `src/mcp.rs` | Model Context Protocol stdio server (`soundrs mcp`) |
@@ -69,7 +70,13 @@ separate optional runs; never report them passed merely because a headless job p
    MP3 fixtures use PCM hashes rounded to 1e-4, Opus uses an RMS tolerance because decoder
    output can vary a few LSB across CPUs. These checks do not detect every sample
    change or prove cross-CPU identity. Verify against ffmpeg before updating expectations.
-7. **Gate:** nothing is pushed, tagged, published or deployed without the maintainer's
+7. **Editing helpers are frame-first.** Inputs are float32 1D/2D arrays; every helper
+   returns a new array with the same layout, never mutates inputs, rejects non-finite
+   samples with `usage`, preserves empty shapes, and `join` requires matching channel
+   counts. `gain` is amplitude decibels (`10 ** (db / 20)`), `fade` is linear with exact 0/1
+   endpoints, `normalize` takes a positive linear `target_peak` and leaves silence as a
+   copy, `rms` accumulates in f64. Tests live in `src/edit.rs` and `tests/test_edit.py`.
+8. **Gate:** nothing is pushed, tagged, published or deployed without the maintainer's
    explicit approval after seeing the report.
 
 ## Adding a feature

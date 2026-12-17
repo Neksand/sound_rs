@@ -4,7 +4,7 @@
 > Opus/WebM without ffmpeg, with bounded playback streaming and a typed API. Python 3.10+, wheels for Linux
 > x86_64/aarch64 (glibc), Linux x86_64 (musl), Windows amd64, macOS arm64/Intel.
 
-Version 0.8.2. Install with `pip install sound_rs`. Every decoder is compiled into
+Version 0.9.0. Install with `pip install sound_rs`. Every decoder is compiled into
 the wheel; there is no ffmpeg, PortAudio or libsndfile dependency. Covers one-shot and
 persistent streaming playback with seek, NumPy decode/resample, microphone recording,
 WAV writing, metadata probing, the `soundrs` CLI and an MCP server.
@@ -23,15 +23,17 @@ The `soundrs` CLI supports `info --json` and `convert` for shell and agent workf
 `sound_rs.probe(path)` returns codec, bit depth, frames and duration as a dict.
 
 Reading order for a coding task: Overview, Quickstart, then the guide for the job
-(player, datasets, recording, writing, numpy, migration), then the API reference.
+(player, datasets, recording, writing, editing, numpy, migration), then the API reference.
 Skipping the guides and guessing the API is the most common way to get it wrong.
-The library does not do editing, mixing or MP3/FLAC encoding; WAV output only.
+Frame-first array editing covers trim, join, gain (dB), fade, normalize and peak/RMS
+level analysis on float32 arrays (new arrays, inputs never mutated); there are no
+effects, mixing graphs or MP3/FLAC encoding, and WAV output only.
 
 ## Start
 
-- [Overview](https://neksand.github.io/sound_rs/index.html.md): sound_rs plays, streams, records and decodes audio in Python — MP3, FLAC, WAV, OGG, M4A/AAC, ALAC and Opus — with built-in decoders and no ffmpeg.
+- [Overview](https://neksand.github.io/sound_rs/index.html.md): sound_rs plays, streams, records, edits and decodes audio in Python — MP3, FLAC, WAV, OGG, M4A/AAC, ALAC and Opus — with built-in decoders and no ffmpeg.
 - [Installation](https://neksand.github.io/sound_rs/install.html.md): How to install sound_rs: wheels for Linux, Windows and macOS, Python versions, from-source builds, and the bundled Linux audio runtime.
-- [Quickstart](https://neksand.github.io/sound_rs/quickstart.html.md): The five things most sound_rs code does: play a file, control it, play an array, read metadata, decode to NumPy.
+- [Quickstart](https://neksand.github.io/sound_rs/quickstart.html.md): Playback, arrays, metadata, decoding and editing recipes with sound_rs. Each one runs as written.
 - [Command line](https://neksand.github.io/sound_rs/cli.html.md): The soundrs command: play a file, inspect JSON metadata, convert to WAV, run an MCP server, list output devices, and find the documentation from a terminal.
 
 ## Guides
@@ -43,6 +45,7 @@ The library does not do editing, mixing or MP3/FLAC encoding; WAV output only.
 - [Datasets and ML](https://neksand.github.io/sound_rs/datasets.html.md): Load audio for machine learning: one call to resample to 16 kHz mono, parallel decoding across cores, and honest memory numbers.
 - [Recording](https://neksand.github.io/sound_rs/recording.html.md): Record from a microphone with sound_rs: input devices, start/stop, fixed-length captures, macOS permissions, and writing a WAV.
 - [Writing WAV files](https://neksand.github.io/sound_rs/writing.html.md): Write frames-first float32 arrays as PCM16, PCM24 or float32 WAV; understand clipping, validation, errors and memory limits.
+- [Editing and levels](https://neksand.github.io/sound_rs/editing.html.md): Frame-first audio editing in Python with sound_rs: trim, join, gain in dB, linear fade, normalize, peak and RMS — shape preservation, validation and worked examples.
 - [Migrating from other libraries](https://neksand.github.io/sound_rs/migration.html.md): sound_rs alternatives: equivalent code for sounddevice, soundfile, pydub and playsound, plus what changes when there is no ffmpeg and no array requirement.
 
 ## Reference

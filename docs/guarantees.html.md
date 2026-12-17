@@ -51,6 +51,18 @@ The contract is to report malformed input without a panic crossing the Python bo
 
 - The committed MP3 fixture aligns with ffmpeg at lag 0; the historical minimp3 run had a 47-sample offset. WAV/FLAC PCM is identical, and AAC agrees within 8·10⁻⁸ on the fixture. These are fixture results, not universal codec guarantees.
 
+## Editing and levels
+
+- **Units:** lengths and indices are frames. `trim` uses the half-open range `[start, end)` with `0 <= start <= end <= frames`; `fade` lengths must be non-negative and sum to at most the frame count.
+
+- **Ownership and shape:** every helper returns a new float32 array and never mutates its inputs. 1D mono stays 1D and 2D `(frames, channels)` stays 2D; `join` returns 1D only when all inputs are 1D, and requires a matching channel count across inputs.
+
+- **Empty and silent input:** empty arrays are valid for trim, join members, gain, fade and normalize; `peak` and `rms` return `0.0`. `normalize` returns silent input unchanged as a copy and never divides by zero. `join([])` is a `usage` error.
+
+- **Finite samples:** NaN and ±Infinity anywhere in an editing input raise `SoundRsError(code="usage")`. Float64 and other non-float32 arrays raise `TypeError`. `gain` uses amplitude decibels (`10 ** (db / 20)`); `normalize` takes a finite positive linear `target_peak` representable in float32; `rms` accumulates in f64.
+
+- **Memory:** editing works on whole decoded arrays and returns new arrays; it is not a streaming editor and adds no constant-memory claim. Bulk arithmetic releases the GIL after copying the input. There are no effects, mixing graph or compressed-format export.
+
 ## What is not promised
 
 - **A latency figure.** Latency depends on the OS, the device and its buffer; `Player.latency` reports what the backend measured, nothing more.

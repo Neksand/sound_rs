@@ -32,7 +32,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <a class="brand" href="index.html">sound<span>_rs</span></a>
-  <span class="ver">v0.8.2</span>
+  <span class="ver">v0.9.0</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -40,7 +40,7 @@
   </nav>
 </header>
 <div class="shell">
-  <nav class="side" aria-label="Documentation"><details open><summary>Contents</summary><div class="side-body"><h2>Start</h2><a href="index.html">Overview</a><a href="install.html">Installation</a><a href="quickstart.html">Quickstart</a><a href="cli.html">Command line</a><h2>Guides</h2><a href="player.html">The player</a><a href="streaming.html">Streaming and memory</a><a href="formats.html">Formats and gapless</a><a href="numpy.html">NumPy and arrays</a><a href="datasets.html">Datasets and ML</a><a href="recording.html">Recording</a><a href="writing.html">Writing WAV files</a><a href="migration.html">Migrating from other libraries</a><h2>Reference</h2><a href="api.html">API reference</a><a href="benchmarks.html">Benchmarks</a><a href="guarantees.html" aria-current="page">Guarantees</a><a href="faq.html">Troubleshooting</a><a href="changelog.html">Changelog</a></div></details></nav>
+  <nav class="side" aria-label="Documentation"><details open><summary>Contents</summary><div class="side-body"><h2>Start</h2><a href="index.html">Overview</a><a href="install.html">Installation</a><a href="quickstart.html">Quickstart</a><a href="cli.html">Command line</a><h2>Guides</h2><a href="player.html">The player</a><a href="streaming.html">Streaming and memory</a><a href="formats.html">Formats and gapless</a><a href="numpy.html">NumPy and arrays</a><a href="datasets.html">Datasets and ML</a><a href="recording.html">Recording</a><a href="writing.html">Writing WAV files</a><a href="editing.html">Editing and levels</a><a href="migration.html">Migrating from other libraries</a><h2>Reference</h2><a href="api.html">API reference</a><a href="benchmarks.html">Benchmarks</a><a href="guarantees.html" aria-current="page">Guarantees</a><a href="faq.html">Troubleshooting</a><a href="changelog.html">Changelog</a></div></details></nav>
   <main id="main">
 
 <p class="kicker">11 · Reference</p>
@@ -111,6 +111,31 @@ is detected or that decoder output is bit-identical across CPUs and dependency v
       These are fixture results, not universal codec guarantees.</li>
 </ul>
 
+<h2 id="editing">Editing and levels</h2>
+<ul>
+  <li><strong>Units:</strong> lengths and indices are frames. <code>trim</code> uses the
+      half-open range <code>[start, end)</code> with
+      <code>0 &lt;= start &lt;= end &lt;= frames</code>; <code>fade</code> lengths must be
+      non-negative and sum to at most the frame count.</li>
+  <li><strong>Ownership and shape:</strong> every helper returns a new float32 array and never
+      mutates its inputs. 1D mono stays 1D and 2D <code>(frames, channels)</code> stays 2D;
+      <code>join</code> returns 1D only when all inputs are 1D, and requires a matching
+      channel count across inputs.</li>
+  <li><strong>Empty and silent input:</strong> empty arrays are valid for trim, join members,
+      gain, fade and normalize; <code>peak</code> and <code>rms</code> return <code>0.0</code>.
+      <code>normalize</code> returns silent input unchanged as a copy and never divides by
+      zero. <code>join([])</code> is a <code>usage</code> error.</li>
+  <li><strong>Finite samples:</strong> NaN and ±Infinity anywhere in an editing input raise
+      <code>SoundRsError(code="usage")</code>. Float64 and other non-float32 arrays raise
+      <code>TypeError</code>. <code>gain</code> uses amplitude decibels
+      (<code>10 ** (db / 20)</code>); <code>normalize</code> takes a finite positive linear
+      <code>target_peak</code> representable in float32; <code>rms</code> accumulates in f64.</li>
+  <li><strong>Memory:</strong> editing works on whole decoded arrays and returns new arrays;
+      it is not a streaming editor and adds no constant-memory claim. Bulk arithmetic releases
+      the GIL after copying the input. There are no effects, mixing graph or compressed-format
+      export.</li>
+</ul>
+
 <h2 id="not">What is not promised</h2>
 <ul>
   <li><strong>A latency figure.</strong> Latency depends on the OS, the device and its buffer;
@@ -126,10 +151,10 @@ is detected or that decoder output is bit-identical across CPUs and dependency v
 
 <div class="next"><a href="benchmarks.html">← Benchmarks</a><a href="faq.html">Troubleshooting →</a></div>
   </main>
-  <aside class="toc"><h2>On this page</h2><a href="#errors">Errors</a><a href="#panics">No panics on bad input</a><a href="#threads">Threads and the GIL</a><a href="#determinism">Determinism</a><a href="#memory">Memory</a><a href="#quality">Audio quality</a><a href="#not">What is not promised</a></aside>
+  <aside class="toc"><h2>On this page</h2><a href="#errors">Errors</a><a href="#panics">No panics on bad input</a><a href="#threads">Threads and the GIL</a><a href="#determinism">Determinism</a><a href="#memory">Memory</a><a href="#quality">Audio quality</a><a href="#editing">Editing and levels</a><a href="#not">What is not promised</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.8.2 — MIT</span>
+  <span>sound_rs v0.9.0 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

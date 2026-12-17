@@ -686,9 +686,11 @@ def llms_txt(version):
         "`sound_rs.probe(path)` returns codec, bit depth, frames and duration as a dict.",
         "",
         "Reading order for a coding task: Overview, Quickstart, then the guide for the job",
-        "(player, datasets, recording, writing, numpy, migration), then the API reference.",
+        "(player, datasets, recording, writing, editing, numpy, migration), then the API reference.",
         "Skipping the guides and guessing the API is the most common way to get it wrong.",
-        "The library does not do editing, mixing or MP3/FLAC encoding; WAV output only.",
+        "Frame-first array editing covers trim, join, gain (dB), fade, normalize and peak/RMS",
+        "level analysis on float32 arrays (new arrays, inputs never mutated); there are no",
+        "effects, mixing graphs or MP3/FLAC encoding, and WAV output only.",
     ]
     for section, items in NAV:
         lines += ["", f"## {section}", ""]
@@ -726,6 +728,7 @@ NAV = [
         ("datasets.html", "Datasets and ML"),
         ("recording.html", "Recording"),
         ("writing.html", "Writing WAV files"),
+        ("editing.html", "Editing and levels"),
         ("migration.html", "Migrating from other libraries"),
     ]),
     ("Reference", [

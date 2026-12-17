@@ -30,6 +30,13 @@ Baseline and evidence: [engineering audit](reports/ENGINEERING_AUDIT.md),
 8. **One MP3 decoder.** Remove minimp3 and the `slice-ring-buffer` advisory dependency; use
    Symphonia for full-file, bytes, window and streaming MP3. Acceptance: fixture aligns with
    ffmpeg at lag 0, MP3 hash regression, `cargo audit` clean, measured throughput documented.
+9. **Frame-first editing and level analysis.** `src/edit.rs` plus PyO3/NumPy wrappers add
+   `trim`, `join`, `gain`, `fade`, `normalize`, `peak` and `rms` on 1D/2D float32 arrays.
+   Acceptance: frame-based units and bounds, new owned arrays, shape preservation, channel
+   matching in `join`, empty/silent handling, finite-sample rejection with
+   `SoundRsError(code="usage")`, amplitude-dB gain, linear fade with exact 0/1 endpoints,
+   f64 RMS accumulation; 7 Rust unit tests and 9 Python boundary/round-trip tests. See
+   [0.9.0 report](reports/0.9.0-report.md).
 
 ## Deferred milestones and acceptance criteria
 
@@ -38,7 +45,6 @@ Baseline and evidence: [engineering audit](reports/ENGINEERING_AUDIT.md),
 | P1 | Decode resource limits and changing specs | Explicit allocation/frame budget and stable API errors; hostile metadata and multitrack fixtures |
 | P1 | Device tests and recovery | Windows/Linux/macOS device runs; disconnect/reconnect/cancel tests; bounded shutdown; no automatic recovery claim until verified |
 | P2 | Incremental WAV recording/writing | Bounded memory across long takes, correct finalized headers/cancellation, disk-failure tests |
-| P2 | Frame-first editing and level analysis | Explicit units/ownership/empty/NaN semantics; trim/join/gain/fade/normalize/RMS/peak mathematical tests and meaningful benchmarks |
 | P3 | FFT/STFT/filtering/synthesis | Document normalization/window/latency, frequencies/axes and channel handling; independent numerical references |
 | P3 | Optional AI/native API integrations | Proven use case, no required models/GPU framework, compatibility design and maintenance ownership |
 | P3 | Dynamic effects/plugin framework | Defer until concrete use; safe lifecycle/version/trust-boundary design before loading native code |

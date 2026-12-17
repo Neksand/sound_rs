@@ -7,6 +7,7 @@
 mod audio;
 mod cli;
 mod decoder;
+mod edit;
 mod mcp;
 mod player;
 mod recorder;
@@ -82,9 +83,15 @@ fn array_channels(channels: usize) -> PyResult<u16> {
         .ok_or_else(|| error_with("usage", "Array must have 1..65535 channels".to_string()))
 }
 
-/// Extracts interleaved f32 samples from a 1D mono or 2D `(frames, channels)`
-/// array, the layout `load` returns.
-pub(crate) fn numpy_frames(array: &Bound<'_, PyAny>) -> PyResult<(Vec<f32>, u16)> {
+/// Converted Python audio array: interleaved float32 samples plus the shape
+/// information editing needs to return the same dimensionality.
+pub(crate) struct FramesInput {
+    pub samples: Vec<f32>,
+    pub channels: u16,
+    pub one_dimensional: bool,
+}
+
+fn numpy_frames_info(array: &Bound<'_, PyAny>) -> PyResult<FramesInput> {
     #[cfg(feature = "numpy")]
     {
         use numpy::{PyArray1, PyArray2, PyArrayMethods};
@@ -96,7 +103,11 @@ pub(crate) fn numpy_frames(array: &Bound<'_, PyAny>) -> PyResult<(Vec<f32>, u16)
                 .try_readonly()
                 .map_err(|e| error_with("usage", e.to_string()))?;
             let view = borrowed.as_array();
-            return Ok((view.iter().copied().collect(), 1));
+            return Ok(FramesInput {
+                samples: view.iter().copied().collect(),
+                channels: 1,
+                one_dimensional: true,
+            });
         }
 
         if let Ok(array) = array.extract::<Bound<'_, PyArray2<f32>>>() {
@@ -112,7 +123,11 @@ pub(crate) fn numpy_frames(array: &Bound<'_, PyAny>) -> PyResult<(Vec<f32>, u16)
                     interleaved.push(view[[frame, channel]]);
                 }
             }
-            return Ok((interleaved, channel_count));
+            return Ok(FramesInput {
+                samples: interleaved,
+                channels: channel_count,
+                one_dimensional: false,
+            });
         }
 
         Err(pyo3::exceptions::PyTypeError::new_err(
@@ -128,6 +143,13 @@ pub(crate) fn numpy_frames(array: &Bound<'_, PyAny>) -> PyResult<(Vec<f32>, u16)
             "NumPy support not enabled. Build with the 'numpy' feature.".to_string(),
         ))
     }
+}
+
+/// Extracts interleaved f32 samples from a 1D mono or 2D `(frames, channels)`
+/// array, the layout `load` returns.
+pub(crate) fn numpy_frames(array: &Bound<'_, PyAny>) -> PyResult<(Vec<f32>, u16)> {
+    let input = numpy_frames_info(array)?;
+    Ok((input.samples, input.channels))
 }
 
 /// Writes an array to a file. Shared by `write()` and `Recorder.record_to()`.
@@ -183,6 +205,153 @@ fn write_bytes<'py>(
             error_with(code, message)
         })?;
     Ok(PyBytes::new(py, &bytes))
+}
+
+fn edit_error(message: String) -> PyErr {
+    let code = if message.starts_with("Cannot allocate") {
+        "unsupported"
+    } else {
+        "usage"
+    };
+    error_with(code, message)
+}
+
+/// Keep the input's dimensionality when returning an edited array.
+pub(crate) fn into_edit_array<'py>(
+    py: Python<'py>,
+    samples: Vec<f32>,
+    channels: u16,
+    one_dimensional: bool,
+) -> PyResult<Bound<'py, PyAny>> {
+    #[cfg(not(feature = "numpy"))]
+    {
+        let _ = (py, samples, channels, one_dimensional);
+        Err(error_with(
+            "unsupported",
+            "NumPy support not enabled. Build with the 'numpy' feature.".to_string(),
+        ))
+    }
+
+    #[cfg(feature = "numpy")]
+    {
+        use numpy::{PyArray1, PyArrayMethods};
+
+        let frames = samples.len() / channels.max(1) as usize;
+        let flat = PyArray1::from_vec(py, samples);
+        if one_dimensional {
+            return Ok(flat.into_any());
+        }
+        let shaped = flat
+            .reshape((frames, channels as usize))
+            .map_err(|e| error(e.to_string()))?;
+        Ok(shaped.into_any())
+    }
+}
+
+/// Keep the half-open frame range `[start, end)` of a float32 array.
+///
+/// `start` and `end` are frame indices; `end` defaults to the frame count.
+/// Returns a new array with the same shape layout as the input.
+#[pyfunction]
+#[pyo3(signature = (audio, start=0, end=None))]
+fn trim<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    start: i64,
+    end: Option<i64>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let input = numpy_frames_info(&audio)?;
+    let out = py
+        .detach(|| edit::trim(&input.samples, input.channels as usize, start, end))
+        .map_err(edit_error)?;
+    into_edit_array(py, out, input.channels, input.one_dimensional)
+}
+
+/// Concatenate float32 arrays in order. All arrays must share a channel count;
+/// the result is 1D only when every input is 1D.
+#[pyfunction]
+fn join<'py>(py: Python<'py>, arrays: Vec<Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyAny>> {
+    if arrays.is_empty() {
+        return Err(edit_error("join requires at least one array".to_string()));
+    }
+    let mut inputs = Vec::with_capacity(arrays.len());
+    for array in &arrays {
+        inputs.push(numpy_frames_info(array)?);
+    }
+    let channels = inputs[0].channels;
+    let mut one_dimensional = true;
+    for input in &inputs {
+        if input.channels != channels {
+            return Err(edit_error(format!(
+                "All arrays must have the same channel count (expected {channels}, got {})",
+                input.channels
+            )));
+        }
+        if !input.one_dimensional {
+            one_dimensional = false;
+        }
+    }
+    let parts: Vec<(&[f32], usize)> = inputs
+        .iter()
+        .map(|input| (input.samples.as_slice(), input.channels as usize))
+        .collect();
+    let out = py.detach(|| edit::join(&parts)).map_err(edit_error)?;
+    into_edit_array(py, out, channels, one_dimensional)
+}
+
+/// Apply a gain in decibels (`factor = 10^(db/20)`) to a float32 array.
+#[pyfunction]
+fn gain<'py>(py: Python<'py>, audio: Bound<'_, PyAny>, db: f64) -> PyResult<Bound<'py, PyAny>> {
+    let input = numpy_frames_info(&audio)?;
+    let out = py
+        .detach(|| edit::gain(&input.samples, db))
+        .map_err(edit_error)?;
+    into_edit_array(py, out, input.channels, input.one_dimensional)
+}
+
+/// Linearly fade the first `fade_in` and last `fade_out` frames (frame counts).
+#[pyfunction]
+#[pyo3(signature = (audio, fade_in=0, fade_out=0))]
+fn fade<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    fade_in: i64,
+    fade_out: i64,
+) -> PyResult<Bound<'py, PyAny>> {
+    let input = numpy_frames_info(&audio)?;
+    let out = py
+        .detach(|| edit::fade(&input.samples, input.channels as usize, fade_in, fade_out))
+        .map_err(edit_error)?;
+    into_edit_array(py, out, input.channels, input.one_dimensional)
+}
+
+/// Scale the audio so its absolute peak equals `target_peak` (linear amplitude).
+#[pyfunction]
+#[pyo3(signature = (audio, target_peak=1.0))]
+fn normalize<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    target_peak: f64,
+) -> PyResult<Bound<'py, PyAny>> {
+    let input = numpy_frames_info(&audio)?;
+    let out = py
+        .detach(|| edit::normalize(&input.samples, target_peak))
+        .map_err(edit_error)?;
+    into_edit_array(py, out, input.channels, input.one_dimensional)
+}
+
+/// Maximum absolute sample across every frame and channel.
+#[pyfunction]
+fn peak(py: Python<'_>, audio: Bound<'_, PyAny>) -> PyResult<f32> {
+    let input = numpy_frames_info(&audio)?;
+    py.detach(|| edit::peak(&input.samples)).map_err(edit_error)
+}
+
+/// Root mean square over every frame and channel.
+#[pyfunction]
+fn rms(py: Python<'_>, audio: Bound<'_, PyAny>) -> PyResult<f32> {
+    let input = numpy_frames_info(&audio)?;
+    py.detach(|| edit::rms(&input.samples)).map_err(edit_error)
 }
 
 /// Extracts interleaved f32 samples from a 1D mono or 2D `(channels, frames)`
@@ -540,6 +709,13 @@ fn sound_rs(_py: Python<'_>, m: Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(load_bytes, &m)?)?;
     m.add_function(wrap_pyfunction!(write, &m)?)?;
     m.add_function(wrap_pyfunction!(write_bytes, &m)?)?;
+    m.add_function(wrap_pyfunction!(trim, &m)?)?;
+    m.add_function(wrap_pyfunction!(join, &m)?)?;
+    m.add_function(wrap_pyfunction!(gain, &m)?)?;
+    m.add_function(wrap_pyfunction!(fade, &m)?)?;
+    m.add_function(wrap_pyfunction!(normalize, &m)?)?;
+    m.add_function(wrap_pyfunction!(peak, &m)?)?;
+    m.add_function(wrap_pyfunction!(rms, &m)?)?;
     m.add_function(wrap_pyfunction!(load_many, &m)?)?;
     m.add_function(wrap_pyfunction!(play_array, &m)?)?;
     m.add_function(wrap_pyfunction!(play_sine_wave, &m)?)?;

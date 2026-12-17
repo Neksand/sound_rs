@@ -6,7 +6,8 @@ requires the maintainer's explicit approval after reviewing this report and the 
 
 Ground rules: no bought stars/downloads, no upvote rings, no fabricated users, no
 standalone showcase posts in communities that ban them (r/Python), and honest limits
-in every post (WAV-only output, no editing, benchmark date/hardware, device caveats).
+in every post (WAV-only output, no mixing/effects or compressed export, benchmark
+date/hardware, device caveats).
 
 ---
 
@@ -154,7 +155,9 @@ Short pitch:
 > on a 10-minute FLAC is 10 ms / 39 MB RSS vs 475 ms / 252 MB for
 > soundfile+sounddevice, and FLAC decode is 260 ms vs 458 ms. It loses on WAV decode
 > (120 vs 113 ms miniaudio) and MP3 decode (311 vs 266 ms soundfile) — the report has
-> all the rows. It does not do editing/mixing or MP3/FLAC export; WAV output only.
+> all the rows. Frame-first editing covers trim/join/gain in dB/fade/normalize and
+> peak/RMS levels; it still does not do multitrack mixing/effects or MP3/FLAC export
+> (WAV output only).
 >
 > Code, docs and the full benchmark report: https://github.com/Neksand/sound_rs
 > Happy to hear what is missing or wrong — especially device quirks on
@@ -168,10 +171,12 @@ Short pitch:
 > or PortAudio step: `pip install sound_rs`, then `sound_rs.play_audio("song.mp3")`.
 > It also has a persistent `Player` with seek/pause/volume, NumPy `load` with
 > resampling, a streaming `Decoder`, microphone recording, WAV writing, a CLI and an
-> MCP server. Python 3.10+ wheels for Linux/macOS/Windows, typed.
+> MCP server, plus frame-first editing (trim, join, gain in dB, fade, normalize,
+> peak/RMS levels). Python 3.10+ wheels for Linux/macOS/Windows, typed.
 >
-> Not a pydub replacement for cutting/mixing or MP3 export — WAV output only — but
-> it covers playback, datasets, recording and writing in one dependency. Docs:
+> Not for multitrack mixing, effects or MP3 export — WAV output only — but it
+> covers playback, datasets, recording, writing and single-clip editing in one
+> dependency. Docs:
 > https://neksand.github.io/sound_rs/ · repo:
 > https://github.com/Neksand/sound_rs (MIT). Feedback welcome.
 
@@ -242,7 +247,8 @@ add 100+ stars in a day but is high-variance; track it, don't promise it.
 - Never buy stars/downloads or join vote-exchange rings.
 - Do not post standalone showcases in r/Python; use the monthly/daily thread.
 - Always disclose that you maintain the project.
-- Keep the limitations visible: no editing, WAV-only output, device testing is
-  local/headless in CI, benchmark numbers are one machine/date.
+- Keep the limitations visible: no mixing/effects or compressed export, WAV-only
+  output, device testing is local/headless in CI, benchmark numbers are one
+  machine/date.
 - One launch per story: a new post needs a real new capability or a genuinely new
   technical write-up, not a reworded announcement.

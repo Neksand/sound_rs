@@ -1,6 +1,6 @@
 # Quickstart
 
-Five recipes. Each one runs as written.
+Recipes. Each one runs as written.
 
 ## Play a file
 
@@ -80,5 +80,20 @@ for index, name, is_default in sound_rs.list_devices():
 
 sound_rs.play_audio("music.mp3", device="MacBook Pro Speakers")
 ```
+
+## Trim, fade and normalize
+
+```
+import sound_rs
+
+audio, rate = sound_rs.load("music.flac")               # float32 (frames, channels)
+clip = sound_rs.trim(audio, int(10 * rate), int(30 * rate))   # frames, not seconds
+clip = sound_rs.fade(clip, int(0.5 * rate), int(2 * rate))    # fade in / out
+clip = sound_rs.normalize(clip, 0.9)                     # peak to 0.9 full scale
+print(sound_rs.peak(clip), sound_rs.rms(clip))           # level analysis
+sound_rs.write("clip.wav", clip, rate, subtype="pcm24")
+```
+
+Editing helpers take and return float32 arrays, use frame counts, and never modify their inputs. [Editing and levels](editing.html) covers join, gain in dB, empty inputs and validation.
 
 Continue with [The player](player.html).

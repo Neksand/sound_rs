@@ -32,7 +32,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <a class="brand" href="index.html">sound<span>_rs</span></a>
-  <span class="ver">v0.8.2</span>
+  <span class="ver">v0.9.0</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -40,11 +40,30 @@
   </nav>
 </header>
 <div class="shell">
-  <nav class="side" aria-label="Documentation"><details open><summary>Contents</summary><div class="side-body"><h2>Start</h2><a href="index.html">Overview</a><a href="install.html">Installation</a><a href="quickstart.html">Quickstart</a><a href="cli.html">Command line</a><h2>Guides</h2><a href="player.html">The player</a><a href="streaming.html">Streaming and memory</a><a href="formats.html">Formats and gapless</a><a href="numpy.html">NumPy and arrays</a><a href="datasets.html">Datasets and ML</a><a href="recording.html">Recording</a><a href="writing.html">Writing WAV files</a><a href="migration.html">Migrating from other libraries</a><h2>Reference</h2><a href="api.html">API reference</a><a href="benchmarks.html">Benchmarks</a><a href="guarantees.html">Guarantees</a><a href="faq.html">Troubleshooting</a><a href="changelog.html" aria-current="page">Changelog</a></div></details></nav>
+  <nav class="side" aria-label="Documentation"><details open><summary>Contents</summary><div class="side-body"><h2>Start</h2><a href="index.html">Overview</a><a href="install.html">Installation</a><a href="quickstart.html">Quickstart</a><a href="cli.html">Command line</a><h2>Guides</h2><a href="player.html">The player</a><a href="streaming.html">Streaming and memory</a><a href="formats.html">Formats and gapless</a><a href="numpy.html">NumPy and arrays</a><a href="datasets.html">Datasets and ML</a><a href="recording.html">Recording</a><a href="writing.html">Writing WAV files</a><a href="editing.html">Editing and levels</a><a href="migration.html">Migrating from other libraries</a><h2>Reference</h2><a href="api.html">API reference</a><a href="benchmarks.html">Benchmarks</a><a href="guarantees.html">Guarantees</a><a href="faq.html">Troubleshooting</a><a href="changelog.html" aria-current="page">Changelog</a></div></details></nav>
   <main id="main">
 
 <p class="kicker">12 · Reference</p>
 <h1>Changelog</h1>
+<h2 id="v090">0.9.0</h2>
+<p class="kicker">Editing and level analysis</p>
+<ul>
+  <li>New frame-first editing and level helpers on float32 arrays: <code>trim</code>,
+      <code>join</code>, <code>gain</code> (amplitude dB, <code>10 ** (db / 20)</code>),
+      <code>fade</code> (linear, exact endpoints), <code>normalize</code> (linear target peak),
+      <code>peak</code> and <code>rms</code> (f64 accumulation).</li>
+  <li>Explicit contract: frame counts, new arrays (inputs never mutated), 1D/2D shape
+      preservation, <code>join</code> channel-count checks, finite-sample validation with
+      <code>SoundRsError(code="usage")</code>, empty/silent handling and float64
+      <code>TypeError</code>. Bulk work releases the GIL after the input copy.</li>
+  <li>Docs: new <a href="editing.html">Editing and levels</a> guide, API reference entries,
+      guarantees, quickstart and FAQ editing recipes; updated comparison, migration,
+      README and roadmap. Still no mixing/effects chain and no MP3/FLAC export.</li>
+  <li>Tests: 7 Rust unit tests for editing math/boundaries and 9 Python boundary/integration
+      tests (shape, ownership, non-contiguous arrays, validation, WAV round-trip).</li>
+  <li>Status and evidence for the earlier review points:
+      <a href="https://github.com/Neksand/sound_rs/blob/master/docs/reports/0.9.0-report.md">0.9.0 report</a>.</li>
+</ul>
 <h2 id="v082">0.8.2</h2>
 <p class="kicker">Dependency security update</p>
 <ul>
@@ -231,10 +250,10 @@
 
 <div class="next"><a href="faq.html">← Troubleshooting</a></div>
   </main>
-  <aside class="toc"><h2>On this page</h2><a href="#v082">0.8.2</a><a href="#v081">0.8.1</a><a href="#v080">0.8.0</a><a href="#v070">0.7.0</a><a href="#v060">0.6.0</a><a href="#v051">0.5.1</a><a href="#v050">0.5.0</a><a href="#v042">0.4.2</a><a href="#v041">0.4.1</a><a href="#v040">0.4.0</a><a href="#v032">0.3.2</a><a href="#v031">0.3.1</a><a href="#v030">0.3.0</a><a href="#v022">0.2.2</a><a href="#v021">0.2.1</a><a href="#v020">0.2.0</a><a href="#v018">0.1.8</a><a href="#v017">0.1.7</a></aside>
+  <aside class="toc"><h2>On this page</h2><a href="#v090">0.9.0</a><a href="#v082">0.8.2</a><a href="#v081">0.8.1</a><a href="#v080">0.8.0</a><a href="#v070">0.7.0</a><a href="#v060">0.6.0</a><a href="#v051">0.5.1</a><a href="#v050">0.5.0</a><a href="#v042">0.4.2</a><a href="#v041">0.4.1</a><a href="#v040">0.4.0</a><a href="#v032">0.3.2</a><a href="#v031">0.3.1</a><a href="#v030">0.3.0</a><a href="#v022">0.2.2</a><a href="#v021">0.2.1</a><a href="#v020">0.2.0</a><a href="#v018">0.1.8</a><a href="#v017">0.1.7</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.8.2 — MIT</span>
+  <span>sound_rs v0.9.0 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

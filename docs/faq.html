@@ -32,7 +32,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <a class="brand" href="index.html">sound<span>_rs</span></a>
-  <span class="ver">v0.8.2</span>
+  <span class="ver">v0.9.0</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -40,7 +40,7 @@
   </nav>
 </header>
 <div class="shell">
-  <nav class="side" aria-label="Documentation"><details open><summary>Contents</summary><div class="side-body"><h2>Start</h2><a href="index.html">Overview</a><a href="install.html">Installation</a><a href="quickstart.html">Quickstart</a><a href="cli.html">Command line</a><h2>Guides</h2><a href="player.html">The player</a><a href="streaming.html">Streaming and memory</a><a href="formats.html">Formats and gapless</a><a href="numpy.html">NumPy and arrays</a><a href="datasets.html">Datasets and ML</a><a href="recording.html">Recording</a><a href="writing.html">Writing WAV files</a><a href="migration.html">Migrating from other libraries</a><h2>Reference</h2><a href="api.html">API reference</a><a href="benchmarks.html">Benchmarks</a><a href="guarantees.html">Guarantees</a><a href="faq.html" aria-current="page">Troubleshooting</a><a href="changelog.html">Changelog</a></div></details></nav>
+  <nav class="side" aria-label="Documentation"><details open><summary>Contents</summary><div class="side-body"><h2>Start</h2><a href="index.html">Overview</a><a href="install.html">Installation</a><a href="quickstart.html">Quickstart</a><a href="cli.html">Command line</a><h2>Guides</h2><a href="player.html">The player</a><a href="streaming.html">Streaming and memory</a><a href="formats.html">Formats and gapless</a><a href="numpy.html">NumPy and arrays</a><a href="datasets.html">Datasets and ML</a><a href="recording.html">Recording</a><a href="writing.html">Writing WAV files</a><a href="editing.html">Editing and levels</a><a href="migration.html">Migrating from other libraries</a><h2>Reference</h2><a href="api.html">API reference</a><a href="benchmarks.html">Benchmarks</a><a href="guarantees.html">Guarantees</a><a href="faq.html" aria-current="page">Troubleshooting</a><a href="changelog.html">Changelog</a></div></details></nav>
   <main id="main">
 
 <p class="kicker">11 · Reference</p>
@@ -127,10 +127,26 @@ the wheel. Nothing is spawned as a subprocess and no ffmpeg binary is needed. Us
 get a float32 NumPy array.</p>
 
 <h2 id="pydub">Is sound_rs a pydub replacement?</h2>
-<p>For playback and decoding, yes — and it does not need ffmpeg. The trade is that sound_rs
-does not cut, mix or export MP3/FLAC; it writes WAV (PCM16, PCM24, float32). For major
-editing workflows pydub with ffmpeg remains the right tool. For the common cases see the
-<a href="migration.html#pydub">pydub migration recipe</a>.</p>
+<p>For playback, decoding, recording, WAV output and single-clip editing, yes — and it does
+not need ffmpeg. <code>trim</code>, <code>join</code>, <code>gain</code>, <code>fade</code>,
+<code>normalize</code>, <code>peak</code> and <code>rms</code> cover the common cut and level
+jobs. The trade is no multitrack mixing/effects chain and no MP3/FLAC export; it writes WAV
+(PCM16, PCM24, float32). For those workflows pydub or a DAW with ffmpeg remains the right
+tool. For the common cases see the
+<a href="migration.html#pydub">pydub migration recipe</a> and
+<a href="editing.html">Editing and levels</a>.</p>
+
+<h2 id="edit">How do I trim, fade or normalize audio in Python?</h2>
+<pre data-lang=""><code><span class="tok-key">import</span> sound_rs
+
+audio, rate = sound_rs.load(<span class="tok-str">&quot;track.flac&quot;</span>)
+clip = sound_rs.trim(audio, int(<span class="tok-num">5</span> * rate), int(<span class="tok-num">20</span> * rate))   <span class="tok-com"># frames</span>
+clip = sound_rs.fade(clip, int(<span class="tok-num">0.25</span> * rate), int(<span class="tok-num">1</span> * rate))  <span class="tok-com"># linear, frame counts</span>
+clip = sound_rs.normalize(clip, <span class="tok-num">0.9</span>)                         <span class="tok-com"># peak to 0.9</span>
+sound_rs.write(<span class="tok-str">&quot;clip.wav&quot;</span>, clip, rate, subtype=<span class="tok-str">&quot;pcm24&quot;</span>)</code></pre>
+<p>All editing helpers work in frames, return new float32 arrays with the same shape layout
+and reject non-finite samples with <code>SoundRsError(code="usage")</code>. See
+<a href="editing.html">Editing and levels</a>.</p>
 
 <h2 id="convert">How do I convert an audio file to WAV?</h2>
 <pre data-lang="bash"><code><span class="tok-key">soundrs</span> convert track.m4a track.wav --subtype pcm24</code></pre><pre data-lang=""><code><span class="tok-key">import</span> sound_rs
@@ -146,10 +162,10 @@ without writing any array code.</p>
 
 <div class="next"><a href="guarantees.html">← Guarantees</a><a href="changelog.html">Changelog →</a></div>
   </main>
-  <aside class="toc"><h2>On this page</h2><a href="#no-sound">No sound</a><a href="#busy">The device is busy</a><a href="#linux">Linux: ALSA and PipeWire</a><a href="#slow-start">Why the first play is slow</a><a href="#blocking">The call blocks forever</a><a href="#jupyter">Jupyter and notebooks</a><a href="#asyncio">asyncio</a><a href="#mp3-offset">MP3 samples do not line up with another library</a><a href="#numpy">"Input must be a 1D or 2D numpy array of float32"</a><a href="#m1">Intel Macs, ARM Linux and other platforms</a><a href="#play-mp3">How do I play an MP3 in Python without ffmpeg?</a><a href="#pydub">Is sound_rs a pydub replacement?</a><a href="#convert">How do I convert an audio file to WAV?</a><a href="#numpy-required">Do I need NumPy?</a></aside>
+  <aside class="toc"><h2>On this page</h2><a href="#no-sound">No sound</a><a href="#busy">The device is busy</a><a href="#linux">Linux: ALSA and PipeWire</a><a href="#slow-start">Why the first play is slow</a><a href="#blocking">The call blocks forever</a><a href="#jupyter">Jupyter and notebooks</a><a href="#asyncio">asyncio</a><a href="#mp3-offset">MP3 samples do not line up with another library</a><a href="#numpy">"Input must be a 1D or 2D numpy array of float32"</a><a href="#m1">Intel Macs, ARM Linux and other platforms</a><a href="#play-mp3">How do I play an MP3 in Python without ffmpeg?</a><a href="#pydub">Is sound_rs a pydub replacement?</a><a href="#edit">How do I trim, fade or normalize audio in Python?</a><a href="#convert">How do I convert an audio file to WAV?</a><a href="#numpy-required">Do I need NumPy?</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.8.2 — MIT</span>
+  <span>sound_rs v0.9.0 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

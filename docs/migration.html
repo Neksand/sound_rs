@@ -32,7 +32,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <a class="brand" href="index.html">sound<span>_rs</span></a>
-  <span class="ver">v0.8.2</span>
+  <span class="ver">v0.9.0</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -40,7 +40,7 @@
   </nav>
 </header>
 <div class="shell">
-  <nav class="side" aria-label="Documentation"><details open><summary>Contents</summary><div class="side-body"><h2>Start</h2><a href="index.html">Overview</a><a href="install.html">Installation</a><a href="quickstart.html">Quickstart</a><a href="cli.html">Command line</a><h2>Guides</h2><a href="player.html">The player</a><a href="streaming.html">Streaming and memory</a><a href="formats.html">Formats and gapless</a><a href="numpy.html">NumPy and arrays</a><a href="datasets.html">Datasets and ML</a><a href="recording.html">Recording</a><a href="writing.html">Writing WAV files</a><a href="migration.html" aria-current="page">Migrating from other libraries</a><h2>Reference</h2><a href="api.html">API reference</a><a href="benchmarks.html">Benchmarks</a><a href="guarantees.html">Guarantees</a><a href="faq.html">Troubleshooting</a><a href="changelog.html">Changelog</a></div></details></nav>
+  <nav class="side" aria-label="Documentation"><details open><summary>Contents</summary><div class="side-body"><h2>Start</h2><a href="index.html">Overview</a><a href="install.html">Installation</a><a href="quickstart.html">Quickstart</a><a href="cli.html">Command line</a><h2>Guides</h2><a href="player.html">The player</a><a href="streaming.html">Streaming and memory</a><a href="formats.html">Formats and gapless</a><a href="numpy.html">NumPy and arrays</a><a href="datasets.html">Datasets and ML</a><a href="recording.html">Recording</a><a href="writing.html">Writing WAV files</a><a href="editing.html">Editing and levels</a><a href="migration.html" aria-current="page">Migrating from other libraries</a><h2>Reference</h2><a href="api.html">API reference</a><a href="benchmarks.html">Benchmarks</a><a href="guarantees.html">Guarantees</a><a href="faq.html">Troubleshooting</a><a href="changelog.html">Changelog</a></div></details></nav>
   <main id="main">
 
 <p class="kicker">08 · Guides</p>
@@ -90,9 +90,10 @@ play(segment)
 sound_rs.play_audio(<span class="tok-str">&quot;track.mp3&quot;</span>)</code></pre>
 <p>No subprocess, no temporary WAV, no ffmpeg install step for your users. Note that pydub's
 last release is 0.25.1 (March 2021), and it imports the removed <code>audioop</code> module
-on Python 3.13 unless you also install <code>audioop-lts</code>. The trade: pydub also does
-cutting, concatenation and compressed-format export, which sound_rs does not. Converting to
-WAV is <code>sound_rs.load()</code> followed by <code>sound_rs.write()</code>, or
+on Python 3.13 unless you also install <code>audioop-lts</code>. sound_rs covers frame-first
+trim, join, gain in dB, fade, normalize and peak/RMS levels; the trade is no multitrack
+mixing/effects chain and no compressed-format export. Converting to WAV is
+<code>sound_rs.load()</code> followed by <code>sound_rs.write()</code>, or
 <code>soundrs convert in out.wav</code>.</p>
 
 <h2 id="playsound">From playsound / simpleaudio</h2>
@@ -116,18 +117,19 @@ wait releases the GIL; device setup and teardown still depend on the backend.</p
   <tr><td>Playback without loading</td><td>yes</td><td>no</td><td>no</td><td>yes (one-shot only)</td></tr>
   <tr><td>Seek, pause, position</td><td>yes</td><td>custom stream code</td><td>no</td><td>no</td></tr>
   <tr><td>Recording</td><td>yes</td><td>yes</td><td>no</td><td>no</td></tr>
-  <tr><td>Editing (cut, mix, export)</td><td>no</td><td>no</td><td>yes</td><td>no</td></tr>
+  <tr><td>Editing (trim, join, gain, fade, normalize, levels)</td><td>yes</td><td>no</td><td>yes</td><td>no</td></tr>
+  <tr><td>Mixing, effects, compressed export</td><td>no</td><td>no</td><td>yes (ffmpeg)</td><td>no</td></tr>
   <tr><td>Platforms</td><td>3, wheels</td><td>many, wheels</td><td>any with ffmpeg</td><td>varies</td></tr>
 </table>
 <p>Still using one of them? The <a href="faq.html#play-mp3">FAQ</a> covers the
 "play MP3 without ffmpeg" and "pydub replacement" questions in one place.</p>
 
-<div class="next"><a href="writing.html">← Writing WAV files</a><a href="api.html">API reference →</a></div>
+<div class="next"><a href="editing.html">← Editing and levels</a><a href="api.html">API reference →</a></div>
   </main>
   <aside class="toc"><h2>On this page</h2><a href="#sounddevice">From sounddevice</a><a href="#soundfile">From soundfile</a><a href="#pydub">From pydub</a><a href="#playsound">From playsound / simpleaudio</a><a href="#tradeoffs">What you gain, what you give up</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.8.2 — MIT</span>
+  <span>sound_rs v0.9.0 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>
