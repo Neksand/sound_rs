@@ -22,6 +22,11 @@ Companion to [GROWTH_RESEARCH_2026-12-17.md](GROWTH_RESEARCH_2026-12-17.md) and
   (Read-Write entry, package count 68 → 69).
 - **conda-forge staged-recipes PR opened:** https://github.com/conda-forge/staged-recipes/pull/36184
   (v1 recipe, source copied to `packaging/conda-forge/recipe.yaml`).
+- **macOS hardware smoke passed (0.9.4, one machine):**
+  [HARDWARE_SMOKE_2026-12-17.md](HARDWARE_SMOKE_2026-12-17.md) — real playback
+  (Player/pause/seek/queue/feed), 100-cycle soak (0.0 MB RSS growth, 0 underruns) and
+  `record_to(..., streaming=True)` capturing 11776 PCM24 frames from the built-in
+  microphone into a finalized WAV.
 - GitHub description/topics/homepage updated (`audio-editing`, `mcp`, `recording` topics).
 
 Remaining before posting:
