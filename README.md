@@ -25,10 +25,11 @@ Works with Python 3.10+ (one stable-ABI wheel per platform).
 **Documentation:** [neksand.github.io/sound_rs](https://neksand.github.io/sound_rs/) — guides,
 API reference, CLI, benchmark methodology and [migration recipes](https://neksand.github.io/sound_rs/migration.html).
 
-**Latest release:** [0.9.3](https://github.com/Neksand/sound_rs/releases/tag/v0.9.3) — streaming WAV
-writing and incremental recording: new `WavWriter` appends chunks with bounded memory, and
-`Recorder.record_to(..., streaming=True)` encodes a take to a temp file during capture and
-renames it only on success. [0.9.2](https://github.com/Neksand/sound_rs/releases/tag/v0.9.2)
+**Latest release:** [0.9.4](https://github.com/Neksand/sound_rs/releases/tag/v0.9.4) — Windows
+temp-file rename safety fix for streaming recording. [0.9.3](https://github.com/Neksand/sound_rs/releases/tag/v0.9.3)
+added streaming WAV writing and incremental recording: new `WavWriter` appends chunks with
+bounded memory, and `Recorder.record_to(..., streaming=True)` encodes a take to a temp file
+during capture and renames it only on success. [0.9.2](https://github.com/Neksand/sound_rs/releases/tag/v0.9.2)
 added `soundrs edit` and the `edit_audio` MCP tool; [0.9.0](https://github.com/Neksand/sound_rs/releases/tag/v0.9.0)
 added frame-first `trim`, `join`, `gain`, `fade`, `normalize`, `peak` and `rms`.
 For coding agents: [llms.txt](https://neksand.github.io/sound_rs/llms.txt) and [AGENTS.md](https://github.com/Neksand/sound_rs/blob/master/AGENTS.md).

@@ -532,7 +532,15 @@ fn replace_file(temp: &str, path: &str) -> Result<(), String> {
         Ok(()) => Ok(()),
         // Windows rename cannot replace an existing destination; fall back to
         // remove-then-rename there. Unix errors never remove the destination.
-        Err(first) if cfg!(windows) && std::path::Path::new(path).exists() => {
+        Err(first)
+            if cfg!(windows)
+                && matches!(
+                    first.kind(),
+                    std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::PermissionDenied
+                )
+                && std::path::Path::new(temp).exists()
+                && std::path::Path::new(path).exists() =>
+        {
             std::fs::remove_file(path)
                 .map_err(|e| format!("Cannot replace '{path}': {first}; remove failed: {e}"))?;
             std::fs::rename(temp, path)

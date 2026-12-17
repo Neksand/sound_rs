@@ -1474,6 +1474,15 @@ page(
     """
 <p class="kicker">12 · Reference</p>
 <h1>Changelog</h1>
+<h2 id="v094">0.9.4</h2>
+<p class="kicker">Windows rename safety</p>
+<ul>
+  <li>The streaming-recording temp-file rename fallback on Windows now removes an existing
+      destination only when the rename failed because the destination exists and the temp
+      file is present. A missing temp file or unrelated failure leaves the destination
+      untouched; Unix keeps atomic rename. Fixes the Windows CI test failure introduced in
+      0.9.3; no API changes.</li>
+</ul>
 <h2 id="v093">0.9.3</h2>
 <p class="kicker">Streaming WAV writer and incremental recording</p>
 <ul>

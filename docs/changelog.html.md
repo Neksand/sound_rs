@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.4
+
+- The streaming-recording temp-file rename fallback on Windows now removes an existing destination only when the rename failed because the destination exists and the temp file is present. A missing temp file or unrelated failure leaves the destination untouched; Unix keeps atomic rename. Fixes the Windows CI test failure introduced in 0.9.3; no API changes.
+
 ## 0.9.3
 
 - New `sound_rs.WavWriter(path, sample_rate, channels, subtype="pcm16")`: writes a placeholder header, appends complete 1D/2D float32 chunks with one small encode buffer, validates shape/finite samples/RIFF limits before writing, and rewrites the final RIFF/data sizes (plus padding) on `close()` or context exit. Exposes `path`, `sample_rate`, `channels`, `subtype`, `frames`, `closed`; writes after close are `usage`, file failures are `io`; `close()` is idempotent and drop does a best-effort finalize.
