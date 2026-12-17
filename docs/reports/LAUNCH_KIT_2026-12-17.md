@@ -25,11 +25,11 @@ Companion to [GROWTH_RESEARCH_2026-12-17.md](GROWTH_RESEARCH_2026-12-17.md) and
   - https://github.com/kfrncs/awesome-rust-audio/pull/7 (Standalone)
   - `rust-unofficial/awesome-rust#3231` was closed: its bot requires 50+ GitHub stars or 2,000+
     crates.io downloads; revisit after adoption grows (sound_rs is on PyPI, not crates.io).
-- **conda-forge staged-recipes PR opened:** https://github.com/conda-forge/staged-recipes/pull/36184
-  (v1 recipe, source copied to `packaging/conda-forge/recipe.yaml`). Linter passes clean; Linux
-  and macOS builds passed on the first run. The Windows test failure (`soundrs --version`) was
-  fixed by declaring `build.python.entry_points` (`soundrs`/`sound-rs = sound_rs:cli`) for
-  conda-native launchers; rebuild is running.
+- **conda-forge staged-recipes PR opened and green:** https://github.com/conda-forge/staged-recipes/pull/36184
+  (v1 recipe, source copied to `packaging/conda-forge/recipe.yaml`). Linter: "All recipes are
+  excellent". All platform builds and tests pass: `linux_64`, `osx_64`, `win_64`, `fast finish`,
+  `build status`. The earlier Windows test failure (`soundrs --version`) was fixed by declaring
+  `build.python.entry_points` (`soundrs`/`sound-rs = sound_rs:cli`) for conda-native launchers.
 - **macOS hardware smoke passed (0.9.4, one machine):**
   [HARDWARE_SMOKE_2026-12-17.md](HARDWARE_SMOKE_2026-12-17.md) — real playback
   (Player/pause/seek/queue/feed), 100-cycle soak (0.0 MB RSS growth, 0 underruns) and
