@@ -20,6 +20,8 @@ Companion to [GROWTH_RESEARCH_2026-12-17.md](GROWTH_RESEARCH_2026-12-17.md) and
   - f64 `peak`/`rms`, contiguous NumPy memcpy path, in-place unary edits, Rayon pool reuse.
 - **Awesome-list PR opened:** https://github.com/faroit/awesome-python-scientific-audio/pull/102
   (Read-Write entry, package count 68 → 69).
+- **conda-forge staged-recipes PR opened:** https://github.com/conda-forge/staged-recipes/pull/36184
+  (v1 recipe, source copied to `packaging/conda-forge/recipe.yaml`).
 - GitHub description/topics/homepage updated (`audio-editing`, `mcp`, `recording` topics).
 
 Remaining before posting:

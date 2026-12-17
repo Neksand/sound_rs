@@ -8,7 +8,9 @@
 [![Docs](https://img.shields.io/badge/docs-neksand.github.io%2Fsound__rs-ff5a36)](https://neksand.github.io/sound_rs/)
 [![License](https://img.shields.io/badge/license-MIT-blue)](https://github.com/Neksand/sound_rs/blob/master/LICENSE)
 
-**Play, stream, decode, record and write audio in Python — without ffmpeg.**
+![sound_rs — audio for Python, without ffmpeg](https://neksand.github.io/sound_rs/assets/card.png)
+
+**Play, stream, decode, record and edit audio in Python — without ffmpeg.**
 
 sound_rs is a fast audio library with a Rust core and wheels for Linux, macOS and
 Windows. The decoders are compiled in, so there is no ffmpeg binary, no PortAudio
