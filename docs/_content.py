@@ -1474,6 +1474,14 @@ page(
     """
 <p class="kicker">12 · Reference</p>
 <h1>Changelog</h1>
+<h2 id="v095">0.9.5</h2>
+<p class="kicker">MCP registry entry and script alias</p>
+<ul>
+  <li>Added a <code>sound_rs</code> console-script alias so <code>uvx sound_rs mcp</code>
+      starts the MCP stdio server; <code>soundrs</code> and <code>sound-rs</code> are unchanged.</li>
+  <li>Added the <code>mcp-name</code> ownership marker so the MCP server is listed in the
+      official MCP Registry as <code>io.github.neksand/soundrs</code>.</li>
+</ul>
 <h2 id="v094">0.9.4</h2>
 <p class="kicker">Windows rename safety</p>
 <ul>

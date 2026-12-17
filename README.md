@@ -1,5 +1,7 @@
 # 🎵 sound_rs
 
+<!-- mcp-name: io.github.neksand/soundrs -->
+
 [![PyPI](https://img.shields.io/pypi/v/sound_rs)](https://pypi.org/project/sound-rs/)
 [![crates.io](https://img.shields.io/crates/v/sound_rs)](https://crates.io/crates/sound_rs)
 [![Downloads](https://img.shields.io/pypi/dm/sound_rs)](https://pypi.org/project/sound-rs/)

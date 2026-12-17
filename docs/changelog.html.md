@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.5
+
+- Added a `sound_rs` console-script alias so `uvx sound_rs mcp` starts the MCP stdio server; `soundrs` and `sound-rs` are unchanged.
+
+- Added the `mcp-name` ownership marker so the MCP server is listed in the official MCP Registry as `io.github.neksand/soundrs`.
+
 ## 0.9.4
 
 - The streaming-recording temp-file rename fallback on Windows now removes an existing destination only when the rename failed because the destination exists and the temp file is present. A missing temp file or unrelated failure leaves the destination untouched; Unix keeps atomic rename. Fixes the Windows CI test failure introduced in 0.9.3; no API changes.

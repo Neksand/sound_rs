@@ -45,6 +45,7 @@ urls = { "Homepage" = "https://pypi.org/project/sound-rs/", "Repository" = "http
 [project.scripts]
 soundrs = "sound_rs:cli"
 sound-rs = "sound_rs:cli"
+sound_rs = "sound_rs:cli"
 
 [project.optional-dependencies]
 numpy = ["numpy>=1.20"]
