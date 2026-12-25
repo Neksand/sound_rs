@@ -163,6 +163,67 @@ class EditTests(unittest.TestCase):
             places=14,
         )
 
+    def test_peak_rms_and_trim_accept_strided_views(self):
+        base = np.arange(48, dtype=np.float32).reshape(8, 6) * 0.125 - 1.0
+        columns = base[:, 1::2]
+        flat_strided = base.ravel()[::3]
+        views = (
+            flat_strided,
+            flat_strided[::-1],
+            columns,
+            base[::-2, ::-1],
+            np.asfortranarray(columns),
+            columns.T,
+            np.broadcast_to(np.array([0.25, -0.5], dtype=np.float32), (5, 2)),
+        )
+        for view in views:
+            dense = np.asarray(view)
+            expected_peak = float(np.max(np.abs(dense))) if dense.size else 0.0
+            expected_rms = (
+                float(np.sqrt(np.mean(dense.astype(np.float64) ** 2))) if dense.size else 0.0
+            )
+            self.assertEqual(sound_rs.peak(view), expected_peak)
+            self.assertAlmostEqual(sound_rs.rms(view), expected_rms, places=12)
+            trimmed = sound_rs.trim(view, 1, 3)
+            expected = dense[1:3]
+            self.assertEqual(trimmed.shape, expected.shape)
+            np.testing.assert_array_equal(trimmed, expected)
+
+    def test_strided_views_report_exact_flat_index_for_non_finite_samples(self):
+        storage = np.arange(12, dtype=np.float32).reshape(3, 4)
+        view = storage[::2, ::2]
+        storage[2, 0] = np.nan
+        expected = "Audio contains a non-finite sample at flat index 2: NaN"
+        for function, extra in (
+            (sound_rs.peak, ()),
+            (sound_rs.rms, ()),
+            (sound_rs.trim, (0,)),
+            (sound_rs.gain, (0.0,)),
+            (sound_rs.fade, (0, 0)),
+            (sound_rs.normalize, (1.0,)),
+        ):
+            with self.assertRaises(sound_rs.SoundRsError) as raised:
+                function(view, *extra)
+            self.assertEqual(raised.exception.code, "usage")
+            self.assertEqual(str(raised.exception), expected)
+
+    def test_huge_broadcast_views_fail_cleanly(self):
+        huge_2d = np.broadcast_to(np.zeros(1, dtype=np.float32), (10**15, 2))
+        huge_1d = np.broadcast_to(np.zeros(1, dtype=np.float32), (10**15,))
+        cases = (
+            ("trim 2d", sound_rs.trim, (huge_2d, 1)),
+            ("trim 1d", sound_rs.trim, (huge_1d, 1)),
+            ("gain", sound_rs.gain, (huge_2d, 0.0)),
+            ("fade", sound_rs.fade, (huge_2d, 0, 0)),
+            ("normalize", sound_rs.normalize, (huge_2d,)),
+            ("write_bytes 2d", sound_rs.write_bytes, (huge_2d, 44100)),
+            ("write_bytes 1d", sound_rs.write_bytes, (huge_1d, 44100)),
+            ("join", sound_rs.join, ([huge_2d],)),
+        )
+        for label, function, args in cases:
+            with self.subTest(case=label):
+                self.assert_code("unsupported", function, *args)
+
     def test_rejects_float64_and_non_finite_samples(self):
         mono = np.ones(4, dtype=np.float32)
         stereo = np.ones((4, 2), dtype=np.float32)

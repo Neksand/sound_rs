@@ -50,20 +50,48 @@ impl Subtype {
     }
 }
 
-fn encode(sample: f32, subtype: Subtype, out: &mut Vec<u8>) {
-    let clamped = sample.clamp(-1.0, 1.0);
-    match subtype {
-        Subtype::Pcm16 => {
-            let value = (clamped * i16::MAX as f32).round() as i16;
-            out.extend_from_slice(&value.to_le_bytes());
-        }
-        Subtype::Pcm24 => {
-            let value = (clamped * 8_388_607.0).round() as i32;
-            out.extend_from_slice(&value.to_le_bytes()[..3]);
-        }
-        Subtype::Float32 => out.extend_from_slice(&clamped.to_le_bytes()),
+fn encode_pcm16(samples: &[f32], out: &mut Vec<u8>) {
+    let start = out.len();
+    out.resize(start + samples.len() * 2, 0);
+    let (slots, _) = out[start..].as_chunks_mut::<2>();
+    for (sample, dst) in samples.iter().zip(slots) {
+        let clamped = sample.clamp(-1.0, 1.0);
+        let value = (clamped * i16::MAX as f32).round() as i16;
+        *dst = value.to_le_bytes();
     }
 }
+
+fn encode_pcm24(samples: &[f32], out: &mut Vec<u8>) {
+    let start = out.len();
+    out.resize(start + samples.len() * 3, 0);
+    let (slots, _) = out[start..].as_chunks_mut::<3>();
+    for (sample, dst) in samples.iter().zip(slots) {
+        let clamped = sample.clamp(-1.0, 1.0);
+        let value = (clamped * 8_388_607.0).round() as i32;
+        let bytes = value.to_le_bytes();
+        dst.copy_from_slice(&bytes[..3]);
+    }
+}
+
+fn encode_float32(samples: &[f32], out: &mut Vec<u8>) {
+    let start = out.len();
+    out.resize(start + samples.len() * 4, 0);
+    let (slots, _) = out[start..].as_chunks_mut::<4>();
+    for (sample, dst) in samples.iter().zip(slots) {
+        let clamped = sample.clamp(-1.0, 1.0);
+        *dst = clamped.to_le_bytes();
+    }
+}
+
+fn encode(samples: &[f32], subtype: Subtype, out: &mut Vec<u8>) {
+    match subtype {
+        Subtype::Pcm16 => encode_pcm16(samples, out),
+        Subtype::Pcm24 => encode_pcm24(samples, out),
+        Subtype::Float32 => encode_float32(samples, out),
+    }
+}
+
+const ENCODE_CHUNK: usize = 64 * 1024;
 
 #[derive(Debug)]
 pub(crate) enum WriteError {
@@ -174,9 +202,7 @@ pub(crate) fn wav_bytes(
     out.try_reserve_exact(capacity)
         .map_err(|e| format!("Cannot allocate WAV buffer: {e}"))?;
     out.extend_from_slice(&wav_header(&layout, channels, rate, subtype));
-    for sample in samples {
-        encode(*sample, subtype, &mut out);
-    }
+    encode(samples, subtype, &mut out);
     // RIFF chunks are word-aligned.
     if layout.padding != 0 {
         out.push(0);
@@ -209,6 +235,7 @@ pub(crate) struct WavStream<W: Write + Seek> {
     subtype: Subtype,
     samples_written: u64,
     finalized: bool,
+    encode_buf: Vec<u8>,
 }
 
 impl<W: Write + Seek> WavStream<W> {
@@ -233,6 +260,7 @@ impl<W: Write + Seek> WavStream<W> {
             subtype,
             samples_written: 0,
             finalized: false,
+            encode_buf: Vec::with_capacity(ENCODE_CHUNK),
         })
     }
 
@@ -277,20 +305,17 @@ impl<W: Write + Seek> WavStream<W> {
         wav_layout(sample_count, self.channels, self.rate, self.subtype)
             .map_err(WriteError::Usage)?;
 
-        let mut buffer = Vec::with_capacity(64 * 1024);
-        for sample in samples {
-            encode(*sample, self.subtype, &mut buffer);
-            if buffer.len() >= 64 * 1024 {
-                self.inner
-                    .write_all(&buffer)
-                    .map_err(|e| WriteError::Io(format!("Cannot write WAV data: {e}")))?;
-                buffer.clear();
-            }
-        }
-        if !buffer.is_empty() {
-            self.inner
-                .write_all(&buffer)
-                .map_err(|e| WriteError::Io(format!("Cannot write WAV data: {e}")))?;
+        let sample_bytes = self.subtype.bits() as usize / 8;
+        let chunk_samples = (ENCODE_CHUNK / sample_bytes).max(1);
+        self.encode_buf.clear();
+        for chunk in samples.chunks(chunk_samples) {
+            encode(chunk, self.subtype, &mut self.encode_buf);
+            let result = self
+                .inner
+                .write_all(&self.encode_buf)
+                .map_err(|e| WriteError::Io(format!("Cannot write WAV data: {e}")));
+            self.encode_buf.clear();
+            result?;
         }
         self.samples_written = new_samples;
         Ok(())
@@ -346,8 +371,22 @@ pub(crate) fn write(
             "Only .wav can be written so far (got '.{extension}'); save as WAV or convert afterwards"
         )));
     }
-    let bytes = wav_bytes(samples, channels, rate, subtype).map_err(WriteError::Usage)?;
-    std::fs::write(path, bytes).map_err(|e| WriteError::Io(format!("Cannot write '{path}': {e}")))
+    wav_layout(samples.len(), channels, rate, subtype).map_err(WriteError::Usage)?;
+    if !samples.iter().all(|sample| sample.is_finite()) {
+        return Err(WriteError::Usage(
+            "Audio samples must be finite (no NaN or infinity)".to_string(),
+        ));
+    }
+    let file = std::fs::File::create(path)
+        .map_err(|e| WriteError::Io(format!("Cannot write '{path}': {e}")))?;
+    let mut stream = WavStream::new(
+        std::io::BufWriter::with_capacity(ENCODE_CHUNK, file),
+        channels,
+        rate,
+        subtype,
+    )?;
+    stream.append(samples)?;
+    stream.finalize()
 }
 
 #[cfg(test)]
@@ -610,5 +649,123 @@ mod tests {
         assert!(cursor.get_ref().is_empty());
         assert!(validate_stream(1, 0, Subtype::Pcm16).is_err());
         assert!(validate_stream(1, 44_100, Subtype::Pcm16).is_ok());
+    }
+
+    fn reference_encode(samples: &[f32], subtype: Subtype) -> Vec<u8> {
+        let mut out = Vec::new();
+        for &sample in samples {
+            let clamped = sample.clamp(-1.0, 1.0);
+            match subtype {
+                Subtype::Pcm16 => {
+                    let value = (clamped * i16::MAX as f32).round() as i16;
+                    out.extend_from_slice(&value.to_le_bytes());
+                }
+                Subtype::Pcm24 => {
+                    let value = (clamped * 8_388_607.0).round() as i32;
+                    out.extend_from_slice(&value.to_le_bytes()[..3]);
+                }
+                Subtype::Float32 => out.extend_from_slice(&clamped.to_le_bytes()),
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn batch_encoders_match_scalar_reference_for_every_subtype() {
+        let samples = [
+            -2.0_f32, -1.0, -0.999_999, -0.5, -0.1, -1e-9, 0.0, 1e-9, 0.1, 0.5, 0.999_999, 1.0, 2.0,
+        ];
+        for subtype in [Subtype::Pcm16, Subtype::Pcm24, Subtype::Float32] {
+            let expected = reference_encode(&samples, subtype);
+            let mut actual = Vec::new();
+            encode(&samples, subtype, &mut actual);
+            assert_eq!(actual, expected, "{subtype:?}");
+            let mut appended = vec![0xAA];
+            encode(&samples[..3], subtype, &mut appended);
+            encode(&samples[3..], subtype, &mut appended);
+            assert_eq!(&appended[1..], expected.as_slice(), "{subtype:?}");
+        }
+    }
+
+    #[test]
+    fn stream_reuses_encode_buffer_across_chunks_and_subtypes() {
+        let samples: Vec<f32> = (0..100_000)
+            .map(|i| ((i as f32) * 0.01).sin() * 0.5)
+            .collect();
+        for subtype in [Subtype::Pcm16, Subtype::Pcm24, Subtype::Float32] {
+            let mut cursor = std::io::Cursor::new(Vec::new());
+            let mut stream = WavStream::new(&mut cursor, 2, 48_000, subtype).unwrap();
+            assert!(stream.encode_buf.capacity() >= ENCODE_CHUNK);
+            let capacity = stream.encode_buf.capacity();
+            let pointer = stream.encode_buf.as_ptr();
+            stream.append(&samples[..2]).unwrap();
+            stream.append(&samples[2..70_000]).unwrap();
+            stream.append(&samples[70_000..]).unwrap();
+            assert_eq!(stream.encode_buf.capacity(), capacity, "{subtype:?}");
+            assert_eq!(stream.encode_buf.as_ptr(), pointer, "{subtype:?}");
+            assert!(stream.encode_buf.is_empty());
+            stream.finalize().unwrap();
+            assert_eq!(
+                cursor.into_inner(),
+                wav_bytes(&samples, 2, 48_000, subtype).unwrap(),
+                "{subtype:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn write_streams_identical_bytes_to_wav_bytes() {
+        let dir =
+            std::env::temp_dir().join(format!("sound_rs_stream_write_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("out.wav");
+        for subtype in [Subtype::Pcm16, Subtype::Pcm24, Subtype::Float32] {
+            for (channels, frames) in [(1usize, 0usize), (1, 7), (2, 5), (3, 4)] {
+                let samples: Vec<f32> = (0..channels * frames)
+                    .map(|i| ((i as f32) * 0.13 - 0.4).sin() * 0.9)
+                    .collect();
+                write(
+                    path.to_str().unwrap(),
+                    &samples,
+                    channels as u16,
+                    48_000,
+                    subtype,
+                )
+                .unwrap();
+                let expected = wav_bytes(&samples, channels as u16, 48_000, subtype).unwrap();
+                assert_eq!(
+                    std::fs::read(&path).unwrap(),
+                    expected,
+                    "{subtype:?} {channels}x{frames}"
+                );
+            }
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn invalid_layout_preserves_destination_and_reports_usage() {
+        let dir = std::env::temp_dir().join(format!("sound_rs_layout_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("keep.wav");
+        std::fs::write(&path, b"keep this file").unwrap();
+        let cases = [
+            (vec![0.0_f32; 3], 2_u16, 44_100_u32, Subtype::Pcm16),
+            (vec![0.0_f32; 2], 1, 0, Subtype::Pcm16),
+            (vec![0.0_f32; 2], 0, 44_100, Subtype::Pcm16),
+            (vec![0.0_f32; 3], u16::MAX, 44_100, Subtype::Float32),
+            (vec![0.0_f32; 1], 1, u32::MAX, Subtype::Float32),
+        ];
+        for (samples, channels, rate, subtype) in cases {
+            let err = write(path.to_str().unwrap(), &samples, channels, rate, subtype).unwrap_err();
+            assert_eq!(err.code(), "usage");
+            assert_eq!(std::fs::read(&path).unwrap(), b"keep this file");
+        }
+        let other = dir.join("keep.flac");
+        std::fs::write(&other, b"keep this file").unwrap();
+        let err = write(other.to_str().unwrap(), &[0.0], 1, 44_100, Subtype::Pcm16).unwrap_err();
+        assert_eq!(err.code(), "usage");
+        assert_eq!(std::fs::read(&other).unwrap(), b"keep this file");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -5,20 +5,38 @@
 //! frames; inputs are never mutated. Non-finite input samples are rejected so
 //! levels and normalization cannot silently propagate NaN/Inf.
 
-fn check_sample(sample: f32, index: usize) -> Result<(), String> {
-    if !sample.is_finite() {
-        return Err(format!(
-            "Audio contains a non-finite sample at flat index {index}: {sample}"
-        ));
+fn non_finite_error(index: usize, sample: f32) -> String {
+    format!("Audio contains a non-finite sample at flat index {index}: {sample}")
+}
+
+fn check_finite(samples: &[f32]) -> Result<(), String> {
+    let (chunks, remainder) = samples.as_chunks::<64>();
+    for (chunk_index, chunk) in chunks.iter().enumerate() {
+        if !chunk.iter().all(|sample| sample.is_finite()) {
+            for (offset, &sample) in chunk.iter().enumerate() {
+                if !sample.is_finite() {
+                    return Err(non_finite_error(chunk_index * 64 + offset, sample));
+                }
+            }
+        }
+    }
+    if !remainder.iter().all(|sample| sample.is_finite()) {
+        let base = chunks.len() * 64;
+        for (offset, &sample) in remainder.iter().enumerate() {
+            if !sample.is_finite() {
+                return Err(non_finite_error(base + offset, sample));
+            }
+        }
     }
     Ok(())
 }
 
-fn check_finite(samples: &[f32]) -> Result<(), String> {
-    for (index, &sample) in samples.iter().enumerate() {
-        check_sample(sample, index)?;
+fn max_abs(samples: &[f32]) -> f32 {
+    let mut peak = 0.0_f32;
+    for &sample in samples {
+        peak = peak.max(sample.abs());
     }
-    Ok(())
+    peak
 }
 
 fn frames_of(samples: &[f32], channels: usize) -> Result<usize, String> {
@@ -28,16 +46,11 @@ fn frames_of(samples: &[f32], channels: usize) -> Result<usize, String> {
     Ok(samples.len() / channels)
 }
 
-/// Keeps the half-open frame range `[start, end)`, with `end` defaulting to the
-/// current frame count. Trims the owned buffer in place after validation.
-pub(crate) fn trim_in_place(
-    samples: &mut Vec<f32>,
-    channels: usize,
+fn validate_trim_range(
+    frames: usize,
     start: i64,
     end: Option<i64>,
-) -> Result<(), String> {
-    let frames = frames_of(samples, channels)?;
-    check_finite(samples)?;
+) -> Result<(usize, usize), String> {
     if start < 0 {
         return Err("start must be non-negative".to_string());
     }
@@ -62,6 +75,20 @@ pub(crate) fn trim_in_place(
             "end ({end}) is past the {frames}-frame end of the audio"
         ));
     }
+    Ok((start, end))
+}
+
+/// Keeps the half-open frame range `[start, end)`, with `end` defaulting to the
+/// current frame count. Trims the owned buffer in place after validation.
+pub(crate) fn trim_in_place(
+    samples: &mut Vec<f32>,
+    channels: usize,
+    start: i64,
+    end: Option<i64>,
+) -> Result<(), String> {
+    let frames = frames_of(samples, channels)?;
+    check_finite(samples)?;
+    let (start, end) = validate_trim_range(frames, start, end)?;
     samples.truncate(end * channels);
     if start > 0 {
         samples.drain(..start * channels);
@@ -72,6 +99,24 @@ pub(crate) fn trim_in_place(
         samples.shrink_to_fit();
     }
     Ok(())
+}
+
+/// Copies only the selected frame range out of a borrowed buffer.
+pub(crate) fn trim_slice(
+    samples: &[f32],
+    channels: usize,
+    start: i64,
+    end: Option<i64>,
+) -> Result<Vec<f32>, String> {
+    let frames = frames_of(samples, channels)?;
+    check_finite(samples)?;
+    let (start, end) = validate_trim_range(frames, start, end)?;
+    let range = &samples[start * channels..end * channels];
+    let mut out = Vec::new();
+    out.try_reserve_exact(range.len())
+        .map_err(|_| "Cannot allocate trimmed audio buffer".to_string())?;
+    out.extend_from_slice(range);
+    Ok(out)
 }
 
 /// Slice-copy wrapper used by pure Rust tests.
@@ -130,13 +175,12 @@ pub(crate) fn gain_in_place(samples: &mut [f32], db: f64) -> Result<(), String> 
     if !factor.is_finite() {
         return Err(format!("Gain of {db} dB is too large"));
     }
-    for (index, sample) in samples.iter_mut().enumerate() {
-        check_sample(*sample, index)?;
-        let scaled = (*sample as f64 * factor) as f32;
-        if !scaled.is_finite() {
-            return Err(format!("Gain of {db} dB overflows float32 samples"));
-        }
-        *sample = scaled;
+    check_finite(samples)?;
+    for sample in samples.iter_mut() {
+        *sample = (*sample as f64 * factor) as f32;
+    }
+    if !samples.iter().all(|sample| sample.is_finite()) {
+        return Err(format!("Gain of {db} dB overflows float32 samples"));
     }
     Ok(())
 }
@@ -172,28 +216,32 @@ pub(crate) fn fade_in_place(
             "fade_in + fade_out ({span}) exceeds the {frames}-frame audio length"
         ));
     }
+    check_finite(samples)?;
     let fade_out_start = frames - fade_out;
-    for frame in 0..frames {
-        let factor = if frame < fade_in {
-            if fade_in == 1 {
+    if fade_in > 0 {
+        for frame in 0..fade_in {
+            let factor = if fade_in == 1 {
                 0.0
             } else {
                 frame as f64 / (fade_in - 1) as f64
+            };
+            let start = frame * channels;
+            for sample in &mut samples[start..start + channels] {
+                *sample = (*sample as f64 * factor) as f32;
             }
-        } else if frame >= fade_out_start {
-            if fade_out == 1 {
+        }
+    }
+    if fade_out > 0 {
+        for frame in fade_out_start..frames {
+            let factor = if fade_out == 1 {
                 0.0
             } else {
                 (frames - 1 - frame) as f64 / (fade_out - 1) as f64
+            };
+            let start = frame * channels;
+            for sample in &mut samples[start..start + channels] {
+                *sample = (*sample as f64 * factor) as f32;
             }
-        } else {
-            1.0
-        };
-        for channel in 0..channels {
-            let index = frame * channels + channel;
-            let sample = samples[index];
-            check_sample(sample, index)?;
-            samples[index] = (sample as f64 * factor) as f32;
         }
     }
     Ok(())
@@ -219,23 +267,19 @@ pub(crate) fn normalize_in_place(samples: &mut [f32], target_peak: f64) -> Resul
     if !target_peak.is_finite() || target_peak <= 0.0 || !target.is_finite() || target <= 0.0 {
         return Err("target_peak must be finite and positive in the float32 range".to_string());
     }
-    let mut peak = 0.0_f32;
-    for (index, &sample) in samples.iter().enumerate() {
-        check_sample(sample, index)?;
-        peak = peak.max(sample.abs());
-    }
+    check_finite(samples)?;
+    let peak = max_abs(samples);
     if peak == 0.0 {
         return Ok(());
     }
     let factor = target as f64 / peak as f64;
     for sample in samples.iter_mut() {
-        let scaled = (*sample as f64 * factor) as f32;
-        if !scaled.is_finite() {
-            return Err(format!(
-                "target_peak {target_peak} is too large for float32 output"
-            ));
-        }
-        *sample = scaled;
+        *sample = (*sample as f64 * factor) as f32;
+    }
+    if !samples.iter().all(|sample| sample.is_finite()) {
+        return Err(format!(
+            "target_peak {target_peak} is too large for float32 output"
+        ));
     }
     Ok(())
 }
@@ -321,12 +365,8 @@ pub(crate) fn apply_options(
 /// Maximum absolute sample across every frame and channel; 0.0 for empty audio.
 /// Returned as f64 so the exact float32 magnitude is preserved by Python float.
 pub(crate) fn peak(samples: &[f32]) -> Result<f64, String> {
-    let mut peak = 0.0_f32;
-    for (index, &sample) in samples.iter().enumerate() {
-        check_sample(sample, index)?;
-        peak = peak.max(sample.abs());
-    }
-    Ok(peak as f64)
+    check_finite(samples)?;
+    Ok(max_abs(samples) as f64)
 }
 
 /// Root mean square over every frame and channel, accumulated in f64; 0.0 for
@@ -335,13 +375,59 @@ pub(crate) fn rms(samples: &[f32]) -> Result<f64, String> {
     if samples.is_empty() {
         return Ok(0.0);
     }
-    let mut sum = 0.0_f64;
-    for (index, &sample) in samples.iter().enumerate() {
-        check_sample(sample, index)?;
+    check_finite(samples)?;
+    let (chunks, remainder) = samples.as_chunks::<4>();
+    let (mut s0, mut s1, mut s2, mut s3) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+    for chunk in chunks {
+        let v0 = chunk[0] as f64;
+        let v1 = chunk[1] as f64;
+        let v2 = chunk[2] as f64;
+        let v3 = chunk[3] as f64;
+        s0 += v0 * v0;
+        s1 += v1 * v1;
+        s2 += v2 * v2;
+        s3 += v3 * v3;
+    }
+    let mut sum = (s0 + s1) + (s2 + s3);
+    for &sample in remainder {
         let value = sample as f64;
         sum += value * value;
     }
     let value = (sum / samples.len() as f64).sqrt();
+    if !value.is_finite() {
+        return Err("RMS is not representable in float64".to_string());
+    }
+    Ok(value)
+}
+
+/// Peak over a non-contiguous NumPy view without copying it into a Vec.
+pub(crate) fn peak_iter<I: IntoIterator<Item = f32>>(samples: I) -> Result<f64, String> {
+    let mut peak = 0.0_f32;
+    for (index, sample) in samples.into_iter().enumerate() {
+        if !sample.is_finite() {
+            return Err(non_finite_error(index, sample));
+        }
+        peak = peak.max(sample.abs());
+    }
+    Ok(peak as f64)
+}
+
+/// RMS over a non-contiguous NumPy view without copying it into a Vec.
+pub(crate) fn rms_iter<I: IntoIterator<Item = f32>>(samples: I) -> Result<f64, String> {
+    let mut sum = 0.0_f64;
+    let mut count = 0usize;
+    for (index, sample) in samples.into_iter().enumerate() {
+        if !sample.is_finite() {
+            return Err(non_finite_error(index, sample));
+        }
+        let value = sample as f64;
+        sum += value * value;
+        count += 1;
+    }
+    if count == 0 {
+        return Ok(0.0);
+    }
+    let value = (sum / count as f64).sqrt();
     if !value.is_finite() {
         return Err("RMS is not representable in float64".to_string());
     }
@@ -543,5 +629,121 @@ mod tests {
         assert!(rms(&[f32::NEG_INFINITY])
             .unwrap_err()
             .contains("non-finite"));
+    }
+
+    #[test]
+    fn check_finite_reports_exact_index_across_chunk_boundaries() {
+        let mut samples = vec![0.0_f32; 200];
+        for index in [0usize, 1, 63, 64, 65, 127, 128, 191, 199] {
+            for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                samples[index] = bad;
+                assert_eq!(
+                    check_finite(&samples).unwrap_err(),
+                    format!("Audio contains a non-finite sample at flat index {index}: {bad}")
+                );
+                samples[index] = 0.0;
+            }
+        }
+        assert!(check_finite(&[]).is_ok());
+        assert!(check_finite(&[1.0; 64]).is_ok());
+        assert_eq!(
+            check_finite(&[0.0, 0.0, f32::NAN, 0.0]).unwrap_err(),
+            "Audio contains a non-finite sample at flat index 2: NaN"
+        );
+    }
+
+    #[test]
+    fn trim_slice_copies_only_selected_frames() {
+        let mono: Vec<f32> = (0..1000).map(|i| i as f32).collect();
+        let sliced = trim_slice(&mono, 1, 100, Some(900)).unwrap();
+        assert_eq!(sliced.len(), 800);
+        assert_eq!(sliced[0], 100.0);
+        assert_eq!(sliced[799], 899.0);
+        assert_eq!(
+            sliced,
+            trim(&mono, 1, 100, Some(900)).unwrap(),
+            "slice and in-place trim must agree"
+        );
+        let stereo: Vec<f32> = (0..20).map(|i| i as f32).collect();
+        assert_eq!(
+            trim_slice(&stereo, 2, 2, Some(4)).unwrap(),
+            vec![4.0, 5.0, 6.0, 7.0]
+        );
+        assert_eq!(
+            trim_slice(&stereo, 2, 8, None).unwrap(),
+            vec![16.0, 17.0, 18.0, 19.0]
+        );
+        assert!(trim_slice(&stereo, 2, 3, Some(3)).unwrap().is_empty());
+        assert!(trim_slice(&stereo, 2, 0, Some(0)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn trim_slice_validates_the_full_input_and_bounds() {
+        let mut audio = vec![0.5_f32; 1000];
+        audio[999] = f32::NAN;
+        assert_eq!(
+            trim_slice(&audio, 1, 10, Some(20)).unwrap_err(),
+            "Audio contains a non-finite sample at flat index 999: NaN"
+        );
+        let audio = [0.0_f32; 4];
+        assert!(trim_slice(&audio, 1, -1, None)
+            .unwrap_err()
+            .contains("non-negative"));
+        assert!(trim_slice(&audio, 1, 0, Some(-1))
+            .unwrap_err()
+            .contains("non-negative"));
+        assert!(trim_slice(&audio, 1, 5, None).unwrap_err().contains("past"));
+        assert!(trim_slice(&audio, 1, 0, Some(5))
+            .unwrap_err()
+            .contains("past"));
+        assert!(trim_slice(&audio, 1, 3, Some(2))
+            .unwrap_err()
+            .contains("greater than or equal"));
+        assert!(trim_slice(&[0.0_f32; 3], 2, 0, None).is_err());
+        assert!(trim_slice(&audio, 0, 0, None).is_err());
+    }
+
+    #[test]
+    fn peak_and_rms_handle_long_buffers_and_exact_non_finite_index() {
+        let mut samples: Vec<f32> = (0..5000).map(|i| ((i as f32) * 0.01).sin() * 0.4).collect();
+        samples[4321] = -0.75;
+        assert_eq!(peak(&samples).unwrap(), 0.75_f32 as f64);
+        let expected_rms = (samples
+            .iter()
+            .map(|&sample| {
+                let value = sample as f64;
+                value * value
+            })
+            .sum::<f64>()
+            / samples.len() as f64)
+            .sqrt();
+        assert!((rms(&samples).unwrap() - expected_rms).abs() < 1e-12);
+        assert_eq!(peak_iter(samples.iter().copied()).unwrap(), 0.75);
+        assert!((rms_iter(samples.iter().copied()).unwrap() - expected_rms).abs() < 1e-12);
+        samples[4321] = f32::NAN;
+        let expected = "Audio contains a non-finite sample at flat index 4321: NaN";
+        assert_eq!(peak(&samples).unwrap_err(), expected);
+        assert_eq!(rms(&samples).unwrap_err(), expected);
+        assert_eq!(peak_iter(samples.iter().copied()).unwrap_err(), expected);
+        assert_eq!(rms_iter(samples.iter().copied()).unwrap_err(), expected);
+        assert_eq!(peak_iter(std::iter::empty()).unwrap(), 0.0);
+        assert_eq!(rms_iter(std::iter::empty()).unwrap(), 0.0);
+    }
+
+    #[test]
+    fn edit_helpers_report_non_finite_index_in_long_buffers() {
+        let mut samples = vec![0.25_f32; 300];
+        samples[130] = f32::INFINITY;
+        let expected = "Audio contains a non-finite sample at flat index 130: inf";
+        assert_eq!(gain_in_place(&mut samples, 1.0).unwrap_err(), expected);
+        assert_eq!(
+            fade_in_place(&mut samples, 2, 10, 10).unwrap_err(),
+            expected
+        );
+        assert_eq!(normalize_in_place(&mut samples, 0.5).unwrap_err(), expected);
+        // Range validation still runs before the sample scan.
+        assert!(fade_in_place(&mut samples, 2, 1000, 0)
+            .unwrap_err()
+            .contains("exceeds"));
     }
 }

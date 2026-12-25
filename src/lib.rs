@@ -42,6 +42,7 @@ pub(crate) fn error(message: String) -> PyErr {
         "io"
     } else if message.starts_with("Cannot create resampler")
         || message.starts_with("Cannot resample")
+        || message.starts_with("Cannot allocate")
     {
         "unsupported"
     } else {
@@ -105,7 +106,14 @@ fn numpy_frames_info(array: &Bound<'_, PyAny>) -> PyResult<FramesInput> {
             // iteration so any stride layout is still accepted.
             let samples = match view.as_slice() {
                 Some(slice) => slice.to_vec(),
-                None => view.iter().copied().collect(),
+                None => {
+                    let mut samples = Vec::new();
+                    samples.try_reserve_exact(view.len()).map_err(|_| {
+                        error_with("unsupported", "Cannot allocate audio buffer".to_string())
+                    })?;
+                    samples.extend(view.iter().copied());
+                    samples
+                }
             };
             return Ok(FramesInput {
                 samples,
@@ -124,7 +132,13 @@ fn numpy_frames_info(array: &Bound<'_, PyAny>) -> PyResult<FramesInput> {
             let interleaved = match view.as_slice() {
                 Some(slice) => slice.to_vec(),
                 None => {
-                    let mut samples = Vec::with_capacity(frames * channels);
+                    let total = frames.checked_mul(channels).ok_or_else(|| {
+                        error_with("unsupported", "Audio array is too large".to_string())
+                    })?;
+                    let mut samples = Vec::new();
+                    samples.try_reserve_exact(total).map_err(|_| {
+                        error_with("unsupported", "Cannot allocate audio buffer".to_string())
+                    })?;
                     for frame in 0..frames {
                         for channel in 0..channels {
                             samples.push(view[[frame, channel]]);
@@ -384,6 +398,43 @@ pub(crate) fn into_edit_array<'py>(
     }
 }
 
+#[cfg(feature = "numpy")]
+fn trim_contiguous<'py>(
+    py: Python<'py>,
+    audio: &Bound<'_, PyAny>,
+    start: i64,
+    end: Option<i64>,
+) -> PyResult<Option<Bound<'py, PyAny>>> {
+    use numpy::{PyArray1, PyArray2, PyArrayMethods};
+
+    if let Ok(array) = audio.extract::<Bound<'_, PyArray1<f32>>>() {
+        let borrowed = array
+            .try_readonly()
+            .map_err(|e| error_with("usage", e.to_string()))?;
+        let view = borrowed.as_array();
+        if let Some(slice) = view.as_slice() {
+            let out = edit::trim_slice(slice, 1, start, end).map_err(edit_error)?;
+            return Ok(Some(into_edit_array(py, out, 1, true)?));
+        }
+        return Ok(None);
+    }
+    if let Ok(array) = audio.extract::<Bound<'_, PyArray2<f32>>>() {
+        let borrowed = array
+            .try_readonly()
+            .map_err(|e| error_with("usage", e.to_string()))?;
+        let view = borrowed.as_array();
+        let (_, channels) = view.dim();
+        let channel_count = array_channels(channels)?;
+        if let Some(slice) = view.as_slice() {
+            let out =
+                edit::trim_slice(slice, channel_count as usize, start, end).map_err(edit_error)?;
+            return Ok(Some(into_edit_array(py, out, channel_count, false)?));
+        }
+        return Ok(None);
+    }
+    Ok(None)
+}
+
 /// Keep the half-open frame range `[start, end)` of a float32 array.
 ///
 /// `start` and `end` are frame indices; `end` defaults to the frame count.
@@ -396,6 +447,10 @@ fn trim<'py>(
     start: i64,
     end: Option<i64>,
 ) -> PyResult<Bound<'py, PyAny>> {
+    #[cfg(feature = "numpy")]
+    if let Some(out) = trim_contiguous(py, &audio, start, end)? {
+        return Ok(out);
+    }
     let FramesInput {
         mut samples,
         channels,
@@ -500,18 +555,75 @@ fn normalize<'py>(
     into_edit_array(py, samples, channels, one_dimensional)
 }
 
+#[cfg(feature = "numpy")]
+fn numpy_scan(audio: &Bound<'_, PyAny>, rms: bool) -> PyResult<f64> {
+    use numpy::{PyArray1, PyArray2, PyArrayMethods};
+
+    if let Ok(array) = audio.extract::<Bound<'_, PyArray1<f32>>>() {
+        let borrowed = array
+            .try_readonly()
+            .map_err(|e| error_with("usage", e.to_string()))?;
+        let view = borrowed.as_array();
+        return match (view.as_slice(), rms) {
+            (Some(slice), false) => edit::peak(slice).map_err(edit_error),
+            (Some(slice), true) => edit::rms(slice).map_err(edit_error),
+            (None, false) => edit::peak_iter(view.iter().copied()).map_err(edit_error),
+            (None, true) => edit::rms_iter(view.iter().copied()).map_err(edit_error),
+        };
+    }
+    if let Ok(array) = audio.extract::<Bound<'_, PyArray2<f32>>>() {
+        let borrowed = array
+            .try_readonly()
+            .map_err(|e| error_with("usage", e.to_string()))?;
+        let view = borrowed.as_array();
+        let (_, channels) = view.dim();
+        array_channels(channels)?;
+        return match (view.as_slice(), rms) {
+            (Some(slice), false) => edit::peak(slice).map_err(edit_error),
+            (Some(slice), true) => edit::rms(slice).map_err(edit_error),
+            (None, false) => edit::peak_iter(view.iter().copied()).map_err(edit_error),
+            (None, true) => edit::rms_iter(view.iter().copied()).map_err(edit_error),
+        };
+    }
+    Err(pyo3::exceptions::PyTypeError::new_err(
+        "Expected a 1D or 2D float32 array with shape (frames,) or (frames, channels)",
+    ))
+}
+
 /// Maximum absolute sample across every frame and channel.
 #[pyfunction]
 fn peak(py: Python<'_>, audio: Bound<'_, PyAny>) -> PyResult<f64> {
-    let input = numpy_frames_info(&audio)?;
-    py.detach(|| edit::peak(&input.samples)).map_err(edit_error)
+    #[cfg(feature = "numpy")]
+    {
+        let _ = py;
+        numpy_scan(&audio, false)
+    }
+    #[cfg(not(feature = "numpy"))]
+    {
+        let _ = (py, audio);
+        Err(error_with(
+            "unsupported",
+            "NumPy support not enabled. Build with the 'numpy' feature.".to_string(),
+        ))
+    }
 }
 
 /// Root mean square over every frame and channel.
 #[pyfunction]
 fn rms(py: Python<'_>, audio: Bound<'_, PyAny>) -> PyResult<f64> {
-    let input = numpy_frames_info(&audio)?;
-    py.detach(|| edit::rms(&input.samples)).map_err(edit_error)
+    #[cfg(feature = "numpy")]
+    {
+        let _ = py;
+        numpy_scan(&audio, true)
+    }
+    #[cfg(not(feature = "numpy"))]
+    {
+        let _ = (py, audio);
+        Err(error_with(
+            "unsupported",
+            "NumPy support not enabled. Build with the 'numpy' feature.".to_string(),
+        ))
+    }
 }
 
 /// Extracts interleaved f32 samples from a 1D mono or 2D `(channels, frames)`
@@ -528,7 +640,18 @@ pub(crate) fn numpy_samples(array: &Bound<'_, PyAny>) -> PyResult<(Vec<f32>, u16
                 .try_readonly()
                 .map_err(|e| error_with("usage", e.to_string()))?;
             let view = borrowed.as_array();
-            return Ok((view.iter().copied().collect(), 1));
+            let samples = match view.as_slice() {
+                Some(slice) => slice.to_vec(),
+                None => {
+                    let mut samples = Vec::new();
+                    samples.try_reserve_exact(view.len()).map_err(|_| {
+                        error_with("unsupported", "Cannot allocate audio buffer".to_string())
+                    })?;
+                    samples.extend(view.iter().copied());
+                    samples
+                }
+            };
+            return Ok((samples, 1));
         }
 
         if let Ok(array) = array.extract::<Bound<'_, PyArray2<f32>>>() {
@@ -538,7 +661,13 @@ pub(crate) fn numpy_samples(array: &Bound<'_, PyAny>) -> PyResult<(Vec<f32>, u16
             let view = borrowed.as_array();
             let (channels, frames) = view.dim();
             let channel_count = array_channels(channels)?;
-            let mut interleaved = Vec::with_capacity(channels * frames);
+            let total = channels
+                .checked_mul(frames)
+                .ok_or_else(|| error_with("unsupported", "Audio array is too large".to_string()))?;
+            let mut interleaved = Vec::new();
+            interleaved.try_reserve_exact(total).map_err(|_| {
+                error_with("unsupported", "Cannot allocate audio buffer".to_string())
+            })?;
             for frame in 0..frames {
                 for channel in 0..channels {
                     interleaved.push(view[[channel, frame]]);

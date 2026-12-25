@@ -80,6 +80,17 @@ class ValidationTests(unittest.TestCase):
         path = self.output.parent / "missing" / "output.wav"
         self.assert_code("io", sound_rs.write, str(path), np.zeros(1, dtype=np.float32), 44100)
 
+    def test_invalid_huge_broadcast_write_preserves_existing_file(self):
+        sentinel = b"existing file must survive rejected input"
+        huge_2d = np.broadcast_to(np.zeros(1, dtype=np.float32), (10**15, 2))
+        huge_1d = np.broadcast_to(np.zeros(1, dtype=np.float32), (10**15,))
+        for label, array in (("2d", huge_2d), ("1d", huge_1d)):
+            with self.subTest(shape=label):
+                self.output.write_bytes(sentinel)
+                self.assert_code("unsupported", sound_rs.write, str(self.output), array, 44100)
+                self.assertEqual(self.output.read_bytes(), sentinel)
+                self.assert_code("unsupported", sound_rs.write_bytes, array, 44100)
+
     def test_write_bytes_roundtrip(self):
         data, rate = sound_rs.load(self.fixture)
         raw = sound_rs.write_bytes(data, rate, subtype="float32")

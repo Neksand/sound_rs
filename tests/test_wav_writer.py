@@ -109,6 +109,24 @@ class WavWriterTests(unittest.TestCase):
         self.assertEqual((loaded.shape, rate), ((4, 1), 8000))
         self.assertAlmostEqual(float(loaded[0, 0]), 0.5, places=3)
 
+    def test_write_streams_same_bytes_as_write_bytes(self):
+        for channels, frames in ((1, 0), (1, 7), (2, 0), (2, 5), (3, 4)):
+            for subtype in ("pcm16", "pcm24", "float32"):
+                if channels == 1:
+                    audio = np.arange(frames, dtype=np.float32) / 10.0 - 0.3
+                else:
+                    audio = (
+                        np.arange(frames * channels, dtype=np.float32).reshape(frames, channels)
+                        / 20.0
+                        - 0.4
+                    )
+                path = self.directory / f"write-{channels}-{frames}-{subtype}.wav"
+                sound_rs.write(path, audio, 48000, subtype=subtype)
+                self.assertEqual(
+                    path.read_bytes(),
+                    sound_rs.write_bytes(audio, 48000, subtype=subtype),
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
