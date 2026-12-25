@@ -1,7 +1,9 @@
 """Edge-case regressions found during the 0.9.x audit; no audio device needed."""
 
 import pathlib
+import struct
 import tempfile
+import threading
 import unittest
 
 import numpy as np
@@ -49,7 +51,9 @@ class EdgeCaseTests(unittest.TestCase):
                 self.assertEqual(sound_rs.get_audio_info(path), (44100, channels, 0.0))
                 with sound_rs.Decoder(path) as decoder:
                     self.assertEqual(decoder.channels, channels)
+                    self.assertEqual(decoder.position, 0.0)
                     self.assertEqual(list(decoder), [])
+                    self.assertEqual(decoder.position, 0.0)
 
     def test_decoder_too_large_read_is_usage_and_keeps_state(self):
         with sound_rs.Decoder(FIXTURES / "tone.wav") as decoder:
@@ -57,6 +61,55 @@ class EdgeCaseTests(unittest.TestCase):
                 decoder.read(2**63)
             self.assertEqual(raised.exception.code, "usage")
             self.assertEqual(decoder.read(10).shape, (10, 2))
+
+    def test_decoder_read_releases_gil(self):
+        # A long single read must let other Python threads run. Without
+        # py.detach the ticker thread cannot make progress until read returns.
+        frames = 60 * 48_000
+        data_len = frames * 2 * 2
+        header = struct.pack(
+            "<4sI4s4sIHHIIHH4sI",
+            b"RIFF",
+            36 + data_len,
+            b"WAVE",
+            b"fmt ",
+            16,
+            1,
+            2,
+            48_000,
+            192_000,
+            4,
+            16,
+            b"data",
+            data_len,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "long.wav"
+            path.write_bytes(header + b"\x00" * data_len)
+            ticks = [0]
+            started = threading.Event()
+            stop = threading.Event()
+
+            def tick():
+                started.set()
+                while not stop.is_set():
+                    ticks[0] += 1
+
+            thread = threading.Thread(target=tick)
+            thread.start()
+            try:
+                self.assertTrue(started.wait(5))
+                with sound_rs.Decoder(path, block_frames=frames) as decoder:
+                    before = ticks[0]
+                    block = decoder.read(frames)
+                    after = ticks[0]
+                self.assertEqual(block.shape, (frames, 2))
+                self.assertGreater(
+                    after, before, "Decoder.read held the GIL for the whole decode"
+                )
+            finally:
+                stop.set()
+                thread.join(5)
 
     def test_load_many_thread_modes_keep_order_and_samples(self):
         paths = [str(FIXTURES / "tone.wav")] * 3

@@ -76,6 +76,91 @@ class DecoderTests(unittest.TestCase):
         with sound_rs.Decoder(FIXTURES / "tone.m4a") as decoder:
             self.assertEqual(decoder.channels, 2)
 
+    def test_seek_and_position_match_full_decode(self):
+        path = FIXTURES / "tone.wav"
+        full, rate = sound_rs.load(path)
+        with sound_rs.Decoder(path, block_frames=700) as decoder:
+            self.assertEqual(decoder.position, 0.0)
+            head = decoder.read(1000)
+            self.assertEqual(head.shape, (1000, full.shape[1]))
+            self.assertAlmostEqual(decoder.position, 1000 / rate, places=9)
+
+            decoder.seek(0.1)
+            start = round(0.1 * rate)
+            self.assertAlmostEqual(decoder.position, start / rate, places=9)
+            first = decoder.read(700)
+            self.assertEqual(first.shape, (700, full.shape[1]))
+            self.assertAlmostEqual(
+                decoder.position, (start + 700) / rate, places=9
+            )
+            tail = np.concatenate(list(decoder))
+            combined = np.concatenate([first, tail])
+            np.testing.assert_allclose(combined, full[start:], atol=1e-6)
+            self.assertAlmostEqual(
+                decoder.position, len(full) / rate, places=9
+            )
+
+            # Seeking back to zero after EOF rereads the whole file.
+            decoder.seek(0.0)
+            self.assertEqual(decoder.position, 0.0)
+            np.testing.assert_array_equal(np.concatenate(list(decoder)), full)
+
+    def test_seek_before_first_read_and_with_resampling(self):
+        path = FIXTURES / "tone.wav"
+        full, rate = sound_rs.load(path)
+        with sound_rs.Decoder(path, block_frames=700) as decoder:
+            decoder.seek(0.1)
+            self.assertAlmostEqual(decoder.position, 0.1, places=3)
+            block = decoder.read(700)
+            self.assertEqual(block.shape, (700, full.shape[1]))
+            self.assertAlmostEqual(
+                decoder.position, 0.1 + 700 / rate, places=3
+            )
+
+        with sound_rs.Decoder(
+            path, block_frames=700, sample_rate=16000, mono=True
+        ) as decoder:
+            self.assertEqual(decoder.position, 0.0)
+            first = decoder.read(700)
+            self.assertEqual(first.shape, (700, 1))
+            self.assertAlmostEqual(decoder.position, 700 / 16000, places=6)
+            decoder.seek(0.1)
+            self.assertAlmostEqual(decoder.position, 0.1, places=3)
+            tail = np.concatenate(list(decoder))
+            start = round(0.1 * rate)
+            expected_frames = (len(full) - start) * 16000 / rate
+            self.assertAlmostEqual(len(tail), expected_frames, delta=2)
+            self.assertAlmostEqual(
+                decoder.position, 0.1 + len(tail) / 16000, places=2
+            )
+            decoder.seek(0.05)
+            self.assertAlmostEqual(decoder.position, 0.05, places=3)
+            self.assertEqual(decoder.read(100).shape, (100, 1))
+            self.assertAlmostEqual(
+                decoder.position, 0.05 + 100 / 16000, places=3
+            )
+
+    def test_seek_validation_and_closed_usage(self):
+        path = FIXTURES / "tone.wav"
+        _, rate = sound_rs.load(path)
+        with sound_rs.Decoder(path) as decoder:
+            for seconds in (-0.1, float("nan"), float("inf"), float("-inf")):
+                with self.subTest(seconds=seconds):
+                    with self.assertRaises(sound_rs.SoundRsError) as raised:
+                        decoder.seek(seconds)
+                    self.assertEqual(raised.exception.code, "usage")
+            # Rejected seeks must leave the read position and stream untouched.
+            self.assertEqual(decoder.position, 0.0)
+            self.assertEqual(decoder.read(10).shape, (10, 2))
+            self.assertAlmostEqual(decoder.position, 10 / rate, places=6)
+
+        decoder = sound_rs.Decoder(path)
+        decoder.close()
+        self.assertEqual(decoder.position, 0.0)
+        with self.assertRaises(sound_rs.SoundRsError) as raised:
+            decoder.seek(0.1)
+        self.assertEqual(raised.exception.code, "usage")
+
 
 if __name__ == "__main__":
     unittest.main()

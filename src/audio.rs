@@ -73,6 +73,107 @@ impl Audio {
     }
 }
 
+/// Hard ceiling on decoded samples kept in one allocated buffer (~2 GiB at
+/// 4 bytes per float). Long files must use `Decoder` or a ranged `load`.
+const MAX_DECODE_SAMPLES: usize = 500_000_000;
+
+/// Validates a decoded packet's layout and rejects mid-stream changes so
+/// differently strided packets are never concatenated silently.
+fn validate_decoded_spec(
+    rate: u32,
+    channel_count: usize,
+    expected_rate: Option<u32>,
+    expected_channels: Option<u16>,
+    label: &str,
+) -> Result<(u32, u16), String> {
+    if rate == 0 {
+        return Err(format!("Invalid sample rate 0 decoded from '{label}'"));
+    }
+    if channel_count == 0 {
+        return Err(format!(
+            "Invalid channel layout: decoded 0 channels from '{label}'"
+        ));
+    }
+    if channel_count > u16::MAX as usize {
+        return Err(format!(
+            "Unsupported channel layout: decoded {channel_count} channels from '{label}' (maximum {})",
+            u16::MAX
+        ));
+    }
+    let channels = channel_count as u16;
+    if let Some(expected) = expected_rate {
+        if rate != expected {
+            return Err(format!(
+                "Sample rate changed mid-stream in '{label}': expected {expected} Hz, got {rate} Hz"
+            ));
+        }
+    }
+    if let Some(expected) = expected_channels {
+        if channels != expected {
+            return Err(format!(
+                "Channel count changed mid-stream in '{label}': expected {expected}, got {channels}"
+            ));
+        }
+    }
+    Ok((rate, channels))
+}
+
+/// Reads the optional rate/channel layout from container codec parameters,
+/// rejecting zero/overflowing values before they can size a buffer.
+fn track_layout(
+    params: &AudioCodecParameters,
+    label: &str,
+) -> Result<(Option<u32>, Option<u16>), String> {
+    let rate = params.sample_rate;
+    if rate == Some(0) {
+        return Err(format!("Invalid sample rate 0 in '{label}' header"));
+    }
+    let channels = match params.channels.as_ref() {
+        Some(channels) => {
+            let count = channels.count();
+            if count == 0 {
+                return Err(format!(
+                    "Invalid channel layout: header declares 0 channels in '{label}'"
+                ));
+            }
+            if count > u16::MAX as usize {
+                return Err(format!(
+                    "Unsupported channel layout: header declares {count} channels in '{label}' (maximum {})",
+                    u16::MAX
+                ));
+            }
+            Some(count as u16)
+        }
+        None => None,
+    };
+    Ok((rate, channels))
+}
+
+/// Reserves room for decoded samples without aborting on allocation failure
+/// and enforces an explicit ceiling against corrupt/OOM-bomb headers.
+fn reserve_decoded_samples(
+    samples: &mut Vec<f32>,
+    additional: usize,
+    limit: usize,
+    label: &str,
+) -> Result<(), String> {
+    if additional == 0 {
+        return Ok(());
+    }
+    if samples
+        .len()
+        .checked_add(additional)
+        .is_none_or(|total| total > limit)
+    {
+        return Err(format!(
+            "Cannot allocate decoded audio for '{label}': exceeds the {limit} sample limit"
+        ));
+    }
+    samples
+        .try_reserve(additional)
+        .map_err(|_| format!("Cannot allocate {additional} decoded samples for '{label}'"))
+}
+
 /// Opens the container. This is also the format check: whatever symphonia can
 /// probe is what we support, so there is no extension list to keep in sync.
 pub(crate) fn open(path: &str) -> Result<Box<dyn FormatReader>, String> {
@@ -332,17 +433,6 @@ fn is_mp4(path: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Encoder priming in frames: what the container declared, or what the MP4 edit
-/// list says when only the muxer knows.
-fn priming_frames(path: &str, declared: Option<u32>) -> Option<u32> {
-    declared.or_else(|| {
-        if !is_mp4(path) {
-            return None;
-        }
-        mp4_priming(path).map(|frames| frames.min(u32::MAX as u64) as u32)
-    })
-}
-
 /// Appends a decoded chunk, skipping the first `skip` samples of the file.
 /// Done at append time so the encoder delay never costs a memmove of the whole
 /// buffer afterwards. Returns the skip still owed.
@@ -370,12 +460,16 @@ pub(crate) struct LoadOptions {
 /// Decodes a window of a file through the streaming reader, then applies the
 /// requested channel fold and sample rate.
 pub(crate) fn decode_with_options(path: &str, options: LoadOptions) -> Result<Audio, String> {
-    let mut audio = if options.offset > 0.0 || options.duration.is_some() {
+    let audio = if options.offset > 0.0 || options.duration.is_some() {
         decode_range(path, options.offset, options.duration)?
     } else {
         decode(path)?
     };
+    apply_load_options(audio, options)
+}
 
+/// Applies channel folding and resampling after the source window is decoded.
+fn apply_load_options(mut audio: Audio, options: LoadOptions) -> Result<Audio, String> {
     if options.mono && audio.channels > 1 {
         audio.samples = convert_channels(&audio.samples, audio.channels, 1);
         audio.channels = 1;
@@ -398,6 +492,17 @@ pub(crate) fn decode_with_options(path: &str, options: LoadOptions) -> Result<Au
 
 fn decode_range(path: &str, offset: f64, duration: Option<f64>) -> Result<Audio, String> {
     let mut stream = Stream::open(path)?;
+    decode_stream_range(&mut stream, offset, duration, || {
+        sniff_spec(path).map(|(_, channels)| channels)
+    })
+}
+
+fn decode_stream_range(
+    stream: &mut Stream,
+    offset: f64,
+    duration: Option<f64>,
+    fallback_channels: impl FnOnce() -> Result<u16, String>,
+) -> Result<Audio, String> {
     if offset > 0.0 {
         let requested = (offset * stream.sample_rate as f64).round();
         let past_known_end = stream
@@ -408,7 +513,7 @@ fn decode_range(path: &str, offset: f64, duration: Option<f64>) -> Result<Audio,
             // an offset at/past the end must return an empty window here
             // instead of decoding that final frame.
             let channels = if stream.channels == 0 {
-                sniff_spec(path)?.1
+                fallback_channels()?
             } else {
                 stream.channels
             };
@@ -438,10 +543,17 @@ fn decode_range(path: &str, offset: f64, duration: Option<f64>) -> Result<Audio,
         }
         let available = chunk.len() / channels;
         let take = match limit {
-            Some(limit) => available.min(limit.saturating_sub(frames) as usize),
+            Some(limit) => {
+                let remaining = limit.saturating_sub(frames);
+                available.min(usize::try_from(remaining).unwrap_or(usize::MAX))
+            }
             None => available,
         };
-        samples.extend_from_slice(&chunk[..take * channels]);
+        let take_samples = take * channels;
+        if take_samples > 0 {
+            reserve_decoded_samples(&mut samples, take_samples, MAX_DECODE_SAMPLES, "audio data")?;
+            samples.extend_from_slice(&chunk[..take_samples]);
+        }
         frames += take as u64;
         if limit.is_some_and(|limit| frames >= limit) {
             break;
@@ -457,20 +569,48 @@ fn decode_range(path: &str, offset: f64, duration: Option<f64>) -> Result<Audio,
     })
 }
 
-/// Decodes bytes that are already in memory. Used by `load_bytes` and by the
-/// decoder fuzz test, which cannot afford a temp file per case.
-pub(crate) fn decode_bytes(data: &[u8]) -> Result<Audio, String> {
+fn probe_bytes(data: &[u8]) -> Result<Box<dyn FormatReader>, String> {
     let reader = Box::new(std::io::Cursor::new(data.to_vec()));
     let mss = MediaSourceStream::new(reader, Default::default());
-    let format = symphonia::default::get_probe()
+    symphonia::default::get_probe()
         .probe(
             &Hint::new(),
             mss,
             FormatOptions::default(),
             MetadataOptions::default(),
         )
-        .map_err(|e| format!("Unsupported or corrupt audio data: {e}"))?;
+        .map_err(|e| format!("Unsupported or corrupt audio data: {e}"))
+}
+
+fn decode_bytes_range(data: &[u8], offset: f64, duration: Option<f64>) -> Result<Audio, String> {
+    let mut stream = Stream::open_bytes(data)?;
+    decode_stream_range(&mut stream, offset, duration, || {
+        sniff_spec_bytes(data).map(|(_, channels)| channels)
+    })
+}
+
+/// Decodes bytes that are already in memory. Used by `load_bytes` and by the
+/// decoder fuzz test, which cannot afford a temp file per case.
+pub(crate) fn decode_bytes(data: &[u8]) -> Result<Audio, String> {
+    decode_bytes_with_options(data, LoadOptions::default())
+}
+
+fn decode_bytes_full(data: &[u8]) -> Result<Audio, String> {
+    let format = probe_bytes(data)?;
     decode_format(format, mp4_priming_bytes(data), "audio data")
+}
+
+/// Same options as `decode_with_options`, for audio bytes already in memory.
+pub(crate) fn decode_bytes_with_options(
+    data: &[u8],
+    options: LoadOptions,
+) -> Result<Audio, String> {
+    let audio = if options.offset > 0.0 || options.duration.is_some() {
+        decode_bytes_range(data, options.offset, options.duration)?
+    } else {
+        decode_bytes_full(data)?
+    };
+    apply_load_options(audio, options)
 }
 
 fn decode_symphonia(path: &str) -> Result<Audio, String> {
@@ -501,17 +641,19 @@ fn decode_format(
         codec,
         pre_skip,
         mut decoder,
+        track_id,
     ) = {
         let track = format
             .default_track(TrackType::Audio)
             .ok_or("No audio track found")?;
         let params = audio_params(track)?;
+        let (sample_rate, channels) = track_layout(params, label)?;
         let decoder = codec_registry()
             .make_audio_decoder(params, &AudioDecoderOptions::default())
             .map_err(|e| format!("Unsupported codec: {e}"))?;
         (
-            params.sample_rate,
-            params.channels.as_ref().map(|c| c.count() as u16),
+            sample_rate,
+            channels,
             track.num_frames,
             track.delay,
             track.padding,
@@ -522,6 +664,7 @@ fn decode_format(
                 None
             },
             decoder,
+            track.id,
         )
     };
 
@@ -536,7 +679,13 @@ fn decode_format(
         padding = None;
     }
 
-    let mut samples = Vec::with_capacity(prealloc_capacity(n_frames, channels, sample_rate));
+    let mut samples = Vec::new();
+    let prealloc = prealloc_capacity(n_frames, channels, sample_rate);
+    if prealloc > 0 {
+        samples
+            .try_reserve(prealloc)
+            .map_err(|_| format!("Cannot allocate {prealloc} decoded samples for '{label}'"))?;
+    }
     let mut packet_samples: Vec<f32> = Vec::new();
     // Samples still owed to the encoder delay. Resolved once the channel count
     // is known: AAC has no channel layout in the container until the first
@@ -556,6 +705,11 @@ fn decode_format(
             Err(SymphoniaError::ResetRequired) => break,
             Err(e) => return Err(format!("Read error: {e}")),
         };
+        // Containers can carry video, cover art or extra audio tracks. Only
+        // packets for the selected audio track may reach its decoder.
+        if packet.track_id != track_id {
+            continue;
+        }
 
         let decoded = match decoder.decode(&packet) {
             Ok(decoded) => decoded,
@@ -569,16 +723,25 @@ fn decode_format(
             Err(e) => return Err(format!("Decode error: {e}")),
         };
 
-        if channels.is_none() || sample_rate.is_none() {
-            channels.get_or_insert(decoded.spec().channels().count() as u16);
-            sample_rate.get_or_insert(decoded.spec().rate());
-        }
+        let spec = decoded.spec();
+        let (rate, decoded_channels) = validate_decoded_spec(
+            spec.rate(),
+            spec.channels().count(),
+            sample_rate,
+            channels,
+            label,
+        )?;
+        sample_rate.get_or_insert(rate);
+        channels.get_or_insert(decoded_channels);
 
         // Symphonia 0.6 converts every sample format to f32 and interleaves
         // while copying; the buffer is reused for every packet.
         decoded.copy_to_vec_interleaved::<f32>(&mut packet_samples);
-        let owed = *leading_skip
-            .get_or_insert_with(|| delay.unwrap_or(0) as usize * channels.unwrap_or(0) as usize);
+        let ch = channels.unwrap_or(0) as usize;
+        let owed =
+            *leading_skip.get_or_insert_with(|| (delay.unwrap_or(0) as usize).saturating_mul(ch));
+        let to_append = packet_samples.len().saturating_sub(owed);
+        reserve_decoded_samples(&mut samples, to_append, MAX_DECODE_SAMPLES, label)?;
         leading_skip = Some(append_skipping(&mut samples, &packet_samples, owed));
     }
 
@@ -648,34 +811,48 @@ pub(crate) fn convert_channels(samples: &[f32], src: u16, dst: u16) -> Vec<f32> 
     out
 }
 
-/// Decodes one packet to learn the real sample rate and channel count when the
-/// container header does not carry them (AAC in MP4).
+/// Decodes one audio packet to learn the real sample rate and channel count
+/// when the container header does not carry them (AAC in MP4).
 fn sniff_spec(path: &str) -> Result<(u32, u16), String> {
-    let mut format = open(path)?;
-    let (mut decoder, mut channel_hint) = {
+    sniff_spec_format(open(path)?, path)
+}
+
+fn sniff_spec_bytes(data: &[u8]) -> Result<(u32, u16), String> {
+    sniff_spec_format(probe_bytes(data)?, "audio data")
+}
+
+fn sniff_spec_format(mut format: Box<dyn FormatReader>, label: &str) -> Result<(u32, u16), String> {
+    let (mut decoder, channel_hint, track_id) = {
         let track = format
             .default_track(TrackType::Audio)
             .ok_or("No audio track found")?;
         let params = audio_params(track)?;
+        let (_, channels) = track_layout(params, label)?;
         let decoder = codec_registry()
             .make_audio_decoder(params, &AudioDecoderOptions::default())
             .map_err(|e| format!("Unsupported codec: {e}"))?;
-        (decoder, params.channels.as_ref().map(|c| c.count() as u16))
+        (decoder, channels, track.id)
     };
-    let packet = format
-        .next_packet()
-        .map_err(|e| format!("Read error: {e}"))?
-        .ok_or("No audio packet")?;
+    let packet = loop {
+        match format.next_packet() {
+            Ok(Some(packet)) if packet.track_id == track_id => break packet,
+            Ok(Some(_)) => continue,
+            Ok(None) => return Err("No audio packet".to_string()),
+            Err(e) => return Err(format!("Read error: {e}")),
+        }
+    };
     let decoded = decoder
         .decode(&packet)
         .map_err(|e| format!("Decode error: {e}"))?;
-    let channels = channel_hint
-        .get_or_insert(decoded.spec().channels().count() as u16)
-        .to_owned();
-    if channels == 0 {
-        return Err("Unknown channel layout".to_string());
-    }
-    Ok((decoded.spec().rate(), channels))
+    let spec = decoded.spec();
+    let (rate, decoded_channels) = validate_decoded_spec(
+        spec.rate(),
+        spec.channels().count(),
+        None,
+        channel_hint,
+        label,
+    )?;
+    Ok((rate, channel_hint.unwrap_or(decoded_channels)))
 }
 
 /// Track length in seconds from the header, without decoding.
@@ -716,6 +893,9 @@ pub(crate) struct Resampler {
     output_frames: u64,
     /// Interleaved input accumulated until the resampler's fixed chunk is full.
     pending: Vec<f32>,
+    /// Number of already-consumed samples at the front of `pending`; avoids a
+    /// per-chunk drain() memmove when several chunks are processed at once.
+    pending_offset: usize,
     /// Frames of filter delay still to drop from the output; without this the
     /// stream starts a few milliseconds of silence late.
     skip_output: usize,
@@ -754,6 +934,7 @@ impl Resampler {
             input_frames: 0,
             output_frames: 0,
             pending: Vec::new(),
+            pending_offset: 0,
             skip_output,
         }
     }
@@ -765,6 +946,7 @@ impl Resampler {
             self.skip_output = inner.output_delay();
         }
         self.pending.clear();
+        self.pending_offset = 0;
         self.input_frames = 0;
         self.output_frames = 0;
     }
@@ -775,12 +957,32 @@ impl Resampler {
         self.inner.is_some()
     }
 
+    /// Drops the consumed prefix of `pending` once it is all consumed or large
+    /// enough that keeping it would waste memory or slow down future slices.
+    fn compact_pending(&mut self) {
+        if self.pending_offset == 0 {
+            return;
+        }
+        if self.pending_offset >= self.pending.len() {
+            self.pending.clear();
+            self.pending_offset = 0;
+            return;
+        }
+        if self.pending_offset >= 64 * 1024 || self.pending_offset >= self.pending.len() / 2 {
+            let keep = self.pending.len() - self.pending_offset;
+            self.pending.copy_within(self.pending_offset.., 0);
+            self.pending.truncate(keep);
+            self.pending_offset = 0;
+        }
+    }
+
     /// Drains the filter at end of stream, even when the input ended on a full
     /// chunk. Startup delay and zero-padding are not part of the real audio.
     /// Call `reset` before feeding another stream after this final drain.
     pub fn flush(&mut self) -> Vec<f32> {
         use rubato::Resampler as _;
         let Some(inner) = &mut self.inner else {
+            self.pending_offset = 0;
             return std::mem::take(&mut self.pending);
         };
         let channels = self.channels;
@@ -790,13 +992,14 @@ impl Resampler {
             .div_ceil(self.source_rate as u128);
         let mut out = Vec::new();
         while (self.output_frames as u128) < expected {
-            let frames = self.pending.len() / channels;
+            let frames = (self.pending.len() - self.pending_offset) / channels;
             let Ok(adapter) = rubato::audioadapter_buffers::direct::InterleavedSlice::new(
-                &self.pending,
+                &self.pending[self.pending_offset..],
                 channels,
                 frames,
             ) else {
                 self.pending.clear();
+                self.pending_offset = 0;
                 break;
             };
             let indexing = rubato::Indexing {
@@ -811,6 +1014,7 @@ impl Resampler {
             };
             // Subsequent iterations pump zeros to release the filter tail.
             self.pending.clear();
+            self.pending_offset = 0;
             let drop = self.skip_output.min(data.len() / channels);
             self.skip_output -= drop;
             let remaining = expected - self.output_frames as u128;
@@ -836,17 +1040,21 @@ impl Resampler {
         let mut out = Vec::new();
         loop {
             let need = inner.input_frames_next();
-            if self.pending.len() < need * channels {
+            let end = self.pending_offset + need * channels;
+            if end > self.pending.len() {
                 break;
             }
-            let chunk: Vec<f32> = self.pending.drain(..need * channels).collect();
-            let Ok(adapter) =
-                rubato::audioadapter_buffers::direct::InterleavedSlice::new(&chunk, channels, need)
-            else {
+            let start = self.pending_offset;
+            let Ok(adapter) = rubato::audioadapter_buffers::direct::InterleavedSlice::new(
+                &self.pending[start..end],
+                channels,
+                need,
+            ) else {
                 break;
             };
             match inner.process(&adapter, None) {
                 Ok(resampled) => {
+                    self.pending_offset = end;
                     let mut data = resampled.take_data();
                     if self.skip_output > 0 {
                         let drop = (self.skip_output * channels).min(data.len());
@@ -859,6 +1067,7 @@ impl Resampler {
                 Err(_) => break,
             }
         }
+        self.compact_pending();
         out
     }
 }
@@ -914,6 +1123,8 @@ pub(crate) struct Stream {
     pub sample_rate: u32,
     pub channels: u16,
     pub delay: u32,
+    track_id: u32,
+    label: String,
     /// Frame the last seek aimed for; the first packet after the seek tells us
     /// where the container actually landed, which is usually earlier.
     seek_target: Option<u64>,
@@ -922,17 +1133,37 @@ pub(crate) struct Stream {
 impl Stream {
     pub fn open(path: &str) -> Result<Self, String> {
         let format = open(path)?;
-        let (sample_rate, channels, n_frames, delay, codec, pre_skip, decoder) = {
+        Self::from_format(format, path, || {
+            if is_mp4(path) {
+                mp4_priming(path)
+            } else {
+                None
+            }
+        })
+    }
+
+    fn open_bytes(data: &[u8]) -> Result<Self, String> {
+        let format = probe_bytes(data)?;
+        Self::from_format(format, "audio data", || mp4_priming_bytes(data))
+    }
+
+    fn from_format(
+        format: Box<dyn FormatReader>,
+        label: &str,
+        priming: impl FnOnce() -> Option<u64>,
+    ) -> Result<Self, String> {
+        let (sample_rate, channels, n_frames, declared_delay, codec, pre_skip, decoder, track_id) = {
             let track = format
                 .default_track(TrackType::Audio)
                 .ok_or("No audio track found")?;
             let params = audio_params(track)?;
+            let (sample_rate, channels) = track_layout(params, label)?;
             let decoder = codec_registry()
                 .make_audio_decoder(params, &AudioDecoderOptions::default())
                 .map_err(|e| format!("Unsupported codec: {e}"))?;
             (
-                params.sample_rate,
-                params.channels.as_ref().map(|c| c.count() as u16),
+                sample_rate,
+                channels,
                 track.num_frames,
                 track.delay,
                 params.codec,
@@ -942,17 +1173,22 @@ impl Stream {
                     None
                 },
                 decoder,
+                track.id,
             )
         };
 
         let delay = if trims_in_decoder(codec) {
             0
         } else {
-            priming_frames(path, delay.or(pre_skip)).unwrap_or(0)
+            declared_delay
+                .or(pre_skip)
+                .or_else(|| priming().map(|frames| frames.min(u32::MAX as u64) as u32))
+                .unwrap_or(0)
         };
         // n_frames is the playable frame count in 0.6. Ogg includes the delay
         // in it, so the delay is subtracted here rather than the padding.
         let trim_frames = n_frames.map(|total| total.saturating_sub(delay as u64));
+        let sample_rate = sample_rate.ok_or("Unknown sample rate")?;
 
         Ok(Self {
             format,
@@ -961,15 +1197,28 @@ impl Stream {
             trim_frames,
             emitted: 0,
             // AAC has no channel layout in the container; the first packet fills it in.
-            sample_rate: sample_rate.ok_or("Unknown sample rate")?,
+            sample_rate,
             channels: channels.unwrap_or(0),
             delay,
+            track_id,
+            label: label.to_string(),
             seek_target: None,
         })
     }
 
     pub fn delay_frames(&self) -> u32 {
         self.delay
+    }
+
+    /// Playable duration from the container header, without a second open.
+    pub fn duration_seconds(&self) -> Option<f64> {
+        let frames = self.trim_frames?;
+        (self.sample_rate > 0).then_some(frames as f64 / self.sample_rate as f64)
+    }
+
+    /// Playable source frames from the start of the file to the next frame.
+    pub fn emitted_frames(&self) -> u64 {
+        self.emitted
     }
 
     /// Decodes the next packet, applying the encoder delay (`skip`) and
@@ -988,10 +1237,17 @@ impl Stream {
                 Err(e) => return Err(format!("Read error: {e}")),
             };
 
+            // Containers can carry video, cover art or extra audio tracks;
+            // ignore packets that do not belong to the selected audio track.
+            if packet.track_id != self.track_id {
+                continue;
+            }
+
             // Containers seek to a packet, not to a frame: skip the difference.
             if let Some(target) = self.seek_target.take() {
                 let landed = packet.pts.get().max(0) as u64;
-                *skip = skip.saturating_add(target.saturating_sub(landed) as u32);
+                let extra = u32::try_from(target.saturating_sub(landed)).unwrap_or(u32::MAX);
+                *skip = skip.saturating_add(extra);
             }
 
             let decoded = match self.decoder.decode(&packet) {
@@ -1004,9 +1260,19 @@ impl Stream {
                 Err(e) => return Err(format!("Decode error: {e}")),
             };
 
+            let spec = decoded.spec();
+            let (rate, decoded_channels) = validate_decoded_spec(
+                spec.rate(),
+                spec.channels().count(),
+                (self.sample_rate != 0).then_some(self.sample_rate),
+                (self.channels != 0).then_some(self.channels),
+                &self.label,
+            )?;
+            if self.sample_rate == 0 {
+                self.sample_rate = rate;
+            }
             if self.channels == 0 {
-                self.channels = decoded.spec().channels().count() as u16;
-                self.sample_rate = decoded.spec().rate();
+                self.channels = decoded_channels;
             }
 
             decoded.copy_to_vec_interleaved::<f32>(&mut self.packet_samples);
@@ -1048,11 +1314,7 @@ impl Stream {
             .unwrap_or(u64::MAX);
         let target = requested.min(limit.saturating_sub(1));
 
-        let track_id = self
-            .format
-            .default_track(TrackType::Audio)
-            .map(|t| t.id)
-            .unwrap_or(0);
+        let track_id = self.track_id;
         self.format
             .seek(
                 SeekMode::Accurate,
@@ -1553,6 +1815,287 @@ mod tests {
             let out = convert_channels(&input, src, dst);
             assert_eq!(out.len(), dst as usize * 10, "{src}->{dst}");
         }
+    }
+
+    #[test]
+    fn decoded_spec_rejects_invalid_values_and_midstream_changes() {
+        assert!(validate_decoded_spec(0, 2, None, None, "test")
+            .unwrap_err()
+            .contains("sample rate"));
+        assert!(validate_decoded_spec(44_100, 0, None, None, "test")
+            .unwrap_err()
+            .contains("channel layout"));
+        assert!(
+            validate_decoded_spec(44_100, u16::MAX as usize + 1, None, None, "test")
+                .unwrap_err()
+                .contains("Unsupported channel layout")
+        );
+        let changed_rate =
+            validate_decoded_spec(48_000, 2, Some(44_100), Some(2), "test").unwrap_err();
+        assert!(changed_rate.contains("Sample rate changed mid-stream"));
+        let changed_channels =
+            validate_decoded_spec(44_100, 1, Some(44_100), Some(2), "test").unwrap_err();
+        assert!(changed_channels.contains("Channel count changed mid-stream"));
+        assert_eq!(
+            validate_decoded_spec(44_100, 2, None, None, "test").unwrap(),
+            (44_100, 2)
+        );
+        assert_eq!(
+            validate_decoded_spec(44_100, 2, Some(44_100), Some(2), "test").unwrap(),
+            (44_100, 2)
+        );
+
+        let mut params = AudioCodecParameters::new();
+        params.sample_rate = Some(0);
+        assert!(track_layout(&params, "test")
+            .unwrap_err()
+            .contains("sample rate"));
+        let mut params = AudioCodecParameters::new();
+        params.channels = Some(symphonia::core::audio::Channels::None);
+        assert!(track_layout(&params, "test")
+            .unwrap_err()
+            .contains("channel layout"));
+    }
+
+    #[test]
+    fn reserve_decoded_samples_enforces_limit_and_reports_alloc_failure() {
+        let mut samples = vec![0.0f32; 4];
+        let err = reserve_decoded_samples(&mut samples, 7, 10, "test").unwrap_err();
+        assert!(err.starts_with("Cannot allocate "), "{err}");
+        assert_eq!(samples.len(), 4, "rejected reservation must not resize");
+
+        reserve_decoded_samples(&mut samples, 6, 10, "test").unwrap();
+        assert!(samples.capacity() >= 10);
+
+        let mut empty: Vec<f32> = Vec::new();
+        let err = reserve_decoded_samples(&mut empty, usize::MAX, usize::MAX, "test").unwrap_err();
+        assert!(err.starts_with("Cannot allocate "), "{err}");
+    }
+
+    #[test]
+    fn stream_duration_matches_header_probe() {
+        for name in ["tone.wav", "tone.flac", "tone.mp3", "tone.m4a"] {
+            let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+            if !Path::new(&path).exists() {
+                continue;
+            }
+            let stream = Stream::open(&path).unwrap();
+            let expected = duration_seconds(&path).unwrap();
+            let actual = stream.duration_seconds();
+            match (actual, expected) {
+                (Some(actual), Some(expected)) => assert!(
+                    (actual - expected).abs() < 1e-12,
+                    "{name}: stream reported {actual}, probe {expected}"
+                ),
+                (actual, expected) => assert_eq!(actual, expected, "{name}"),
+            }
+        }
+    }
+
+    #[test]
+    fn decode_bytes_with_options_matches_file_path() {
+        for name in ["tone.wav", "tone.m4a"] {
+            let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+            let Ok(data) = std::fs::read(&path) else {
+                continue;
+            };
+            let cases = [
+                LoadOptions::default(),
+                LoadOptions {
+                    sample_rate: Some(16_000),
+                    ..Default::default()
+                },
+                LoadOptions {
+                    mono: true,
+                    ..Default::default()
+                },
+                LoadOptions {
+                    offset: 0.1,
+                    ..Default::default()
+                },
+                LoadOptions {
+                    offset: 0.05,
+                    duration: Some(0.1),
+                    sample_rate: Some(16_000),
+                    mono: true,
+                },
+                LoadOptions {
+                    offset: 999.0,
+                    ..Default::default()
+                },
+            ];
+            for (index, options) in cases.into_iter().enumerate() {
+                let from_file = decode_with_options(&path, options).unwrap();
+                let from_bytes = decode_bytes_with_options(&data, options).unwrap();
+                assert_eq!(
+                    (from_bytes.sample_rate, from_bytes.channels),
+                    (from_file.sample_rate, from_file.channels),
+                    "{name} case {index}"
+                );
+                assert_eq!(
+                    from_bytes.samples.len(),
+                    from_file.samples.len(),
+                    "{name} case {index}"
+                );
+                assert!(
+                    from_bytes.samples == from_file.samples,
+                    "{name} case {index}: bytes and file samples differ"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn resampler_cursor_matches_chunked_processing_and_compacts() {
+        let channels = 2;
+        let frames = 200_000usize;
+        let input: Vec<f32> = (0..frames * channels)
+            .map(|i| (i as f32 * 0.001).sin() * 0.2)
+            .collect();
+
+        let mut bulk = Resampler::new(44_100, 48_000, channels);
+        let mut bulk_out = bulk.process(&input);
+        assert_eq!(
+            bulk.pending_offset, 0,
+            "consumed prefix should be compacted after process"
+        );
+        assert!(
+            bulk.pending.len() < RESAMPLE_CHUNK * channels * 2,
+            "stale pending prefix was not compacted: {} samples",
+            bulk.pending.len()
+        );
+        bulk_out.extend(bulk.flush());
+        assert!(bulk.pending.is_empty());
+        assert_eq!(bulk.pending_offset, 0);
+        let expected_frames = (frames as u64 * 48_000).div_ceil(44_100) as usize;
+        assert_eq!(bulk_out.len(), expected_frames * channels);
+
+        let mut chunked = Resampler::new(44_100, 48_000, channels);
+        let mut chunked_out = Vec::new();
+        for chunk in input.chunks(333 * channels) {
+            chunked_out.extend(chunked.process(chunk));
+        }
+        chunked_out.extend(chunked.flush());
+        assert_eq!(bulk_out, chunked_out);
+
+        bulk.process(&input[..10 * channels]);
+        bulk.reset();
+        assert!(bulk.pending.is_empty());
+        assert_eq!(bulk.pending_offset, 0);
+        let sample = vec![0.25f32; 2048 * channels];
+        let mut fresh = Resampler::new(44_100, 48_000, channels);
+        assert_eq!(bulk.process(&sample), fresh.process(&sample));
+        assert_eq!(bulk.flush(), fresh.flush());
+    }
+
+    struct ForeignTrackInjector {
+        inner: Box<dyn FormatReader>,
+        format_info: symphonia::core::formats::FormatInfo,
+        media_info: symphonia::core::formats::MediaInfo,
+        tracks: Vec<Track>,
+        metadata: symphonia::core::meta::MetadataLog,
+        foreign_track_id: u32,
+        foreign_next: bool,
+    }
+
+    impl ForeignTrackInjector {
+        fn new(format: Box<dyn FormatReader>) -> Self {
+            let foreign_track_id = format
+                .default_track(TrackType::Audio)
+                .map(|track| track.id.wrapping_add(1))
+                .unwrap_or(1);
+            Self {
+                format_info: *format.format_info(),
+                media_info: *format.media_info(),
+                tracks: format.tracks().to_vec(),
+                metadata: Default::default(),
+                foreign_track_id,
+                foreign_next: true,
+                inner: format,
+            }
+        }
+    }
+
+    impl FormatReader for ForeignTrackInjector {
+        fn format_info(&self) -> &symphonia::core::formats::FormatInfo {
+            &self.format_info
+        }
+
+        fn media_info(&self) -> &symphonia::core::formats::MediaInfo {
+            &self.media_info
+        }
+
+        fn metadata(&mut self) -> symphonia::core::meta::Metadata<'_> {
+            self.metadata.metadata()
+        }
+
+        fn seek(
+            &mut self,
+            mode: SeekMode,
+            to: SeekTo,
+        ) -> Result<symphonia::core::formats::SeekedTo, SymphoniaError> {
+            self.inner.seek(mode, to)
+        }
+
+        fn tracks(&self) -> &[Track] {
+            &self.tracks
+        }
+
+        fn next_packet(
+            &mut self,
+        ) -> Result<Option<symphonia::core::packet::Packet>, SymphoniaError> {
+            if self.foreign_next {
+                self.foreign_next = false;
+                return Ok(Some(symphonia::core::packet::Packet::new(
+                    self.foreign_track_id,
+                    Timestamp::new(0),
+                    symphonia::core::units::Duration::new(1),
+                    vec![0xFFu8; 7],
+                )));
+            }
+            match self.inner.next_packet()? {
+                Some(packet) => {
+                    self.foreign_next = true;
+                    Ok(Some(packet))
+                }
+                None => Ok(None),
+            }
+        }
+
+        fn into_inner<'s>(self: Box<Self>) -> MediaSourceStream<'s>
+        where
+            Self: 's,
+        {
+            let this = *self;
+            this.inner.into_inner()
+        }
+    }
+
+    #[test]
+    fn decode_paths_skip_packets_from_other_tracks() {
+        let path = format!("{}/tests/fixtures/tone.wav", env!("CARGO_MANIFEST_DIR"));
+        let baseline = decode(&path).unwrap();
+
+        let format = Box::new(ForeignTrackInjector::new(open(&path).unwrap()));
+        let decoded = decode_format(format, None, "wrapped").unwrap();
+        assert_eq!(
+            (decoded.sample_rate, decoded.channels),
+            (baseline.sample_rate, baseline.channels)
+        );
+        assert_eq!(decoded.samples, baseline.samples);
+
+        let format = Box::new(ForeignTrackInjector::new(open(&path).unwrap()));
+        let mut stream = Stream::from_format(format, "wrapped", || None).unwrap();
+        let mut skip = stream.delay_frames();
+        let mut streamed = Vec::new();
+        while let Some(chunk) = stream.next_chunk(&mut skip).unwrap() {
+            streamed.extend(chunk);
+        }
+        assert_eq!(streamed, baseline.samples);
+
+        let format = Box::new(ForeignTrackInjector::new(open(&path).unwrap()));
+        let (rate, channels) = sniff_spec_format(format, "wrapped").unwrap();
+        assert_eq!((rate, channels), (baseline.sample_rate, baseline.channels));
     }
 }
 
