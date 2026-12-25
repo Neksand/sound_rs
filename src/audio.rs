@@ -3,7 +3,9 @@
 use std::fs::File;
 use std::path::Path;
 use std::sync::OnceLock;
-use symphonia::core::codecs::audio::well_known::{CODEC_ID_MP3, CODEC_ID_OPUS, CODEC_ID_VORBIS};
+use symphonia::core::codecs::audio::well_known::{
+    CODEC_ID_AAC, CODEC_ID_ALAC, CODEC_ID_MP3, CODEC_ID_OPUS, CODEC_ID_VORBIS,
+};
 use symphonia::core::codecs::audio::{
     AudioCodecId, AudioCodecParameters, AudioDecoder, AudioDecoderOptions,
 };
@@ -174,22 +176,30 @@ fn reserve_decoded_samples(
         .map_err(|_| format!("Cannot allocate {additional} decoded samples for '{label}'"))
 }
 
-/// Opens the container. This is also the format check: whatever symphonia can
-/// probe is what we support, so there is no extension list to keep in sync.
-pub(crate) fn open(path: &str) -> Result<Box<dyn FormatReader>, String> {
+/// Opens the container and reports the file size captured from the same
+/// descriptor, so the decode preallocator can bound its reservation.
+fn open_with_len(path: &str) -> Result<(Box<dyn FormatReader>, Option<u64>), String> {
     let file = File::open(path).map_err(|e| format!("Cannot open '{path}': {e}"))?;
+    let source_bytes = file.metadata().ok().map(|m| m.len());
     let mut hint = Hint::new();
     if let Some(ext) = Path::new(path).extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
     }
-    symphonia::default::get_probe()
+    let format = symphonia::default::get_probe()
         .probe(
             &hint,
             MediaSourceStream::new(Box::new(file), Default::default()),
             FormatOptions::default(),
             MetadataOptions::default(),
         )
-        .map_err(|e| format!("Unsupported or corrupt audio file '{path}': {e}"))
+        .map_err(|e| format!("Unsupported or corrupt audio file '{path}': {e}"))?;
+    Ok((format, source_bytes))
+}
+
+/// Opens the container. This is also the format check: whatever symphonia can
+/// probe is what we support, so there is no extension list to keep in sync.
+pub(crate) fn open(path: &str) -> Result<Box<dyn FormatReader>, String> {
+    open_with_len(path).map(|(format, _)| format)
 }
 
 /// What the container header claims, without touching the audio payload.
@@ -207,18 +217,22 @@ pub(crate) fn probe_info(path: &str) -> Result<TrackInfo, String> {
         .default_track(TrackType::Audio)
         .ok_or("No audio track found")?;
     let params = audio_params(track)?;
+    let (sample_rate, channels) = track_layout(params, path)?;
     let delay = if trims_in_decoder(params.codec) {
         0
     } else {
+        let pre_skip = if params.codec == CODEC_ID_OPUS {
+            opus_pre_skip(params)
+        } else {
+            None
+        };
         track
             .delay
+            .or(pre_skip)
             .or_else(|| {
-                (params.codec == CODEC_ID_OPUS)
-                    .then(|| opus_pre_skip(params))
-                    .flatten()
-            })
-            .or_else(|| {
-                if is_mp4(path) {
+                // Only MP4/M4A AAC/ALAC can carry priming in the edit list;
+                // skip the extra open for every other codec.
+                if matches!(params.codec, CODEC_ID_AAC | CODEC_ID_ALAC) {
                     mp4_priming(path).map(|f| f.min(u32::MAX as u64) as u32)
                 } else {
                     None
@@ -231,8 +245,8 @@ pub(crate) fn probe_info(path: &str) -> Result<TrackInfo, String> {
         .num_frames
         .map(|frames| frames.saturating_sub(delay as u64));
     Ok(TrackInfo {
-        sample_rate: params.sample_rate,
-        channels: params.channels.as_ref().map(|c| c.count() as u16),
+        sample_rate,
+        channels,
         frames,
         codec: Some(codec_name(params.codec)),
         bit_depth: if params.codec == CODEC_ID_OPUS {
@@ -275,17 +289,30 @@ pub(crate) fn details(path: &str) -> Result<Details, String> {
     })
 }
 
-/// Samples to reserve up front: the whole file for short clips, at most a
-/// minute for long ones so a two-hour lossless file does not reserve gigabytes
-/// before the first packet is decoded. The absolute 32 MiB ceiling also bounds
-/// reservations when the header's sample rate or channel count is corrupt.
-fn prealloc_capacity(frames: Option<u64>, channels: Option<u16>, rate: Option<u32>) -> usize {
+/// Samples to reserve up front. When the source size is known, bound the
+/// reservation by 64 samples per source byte and the absolute sample ceiling:
+/// real files then reserve their exact decoded length once, while a tiny
+/// hostile file claiming billions of frames can reserve only a few KiB.
+/// Without a source size, keep the one-minute and 32 MiB ceilings so a corrupt
+/// header cannot reserve gigabytes.
+fn prealloc_capacity(
+    frames: Option<u64>,
+    channels: Option<u16>,
+    rate: Option<u32>,
+    source_bytes: Option<u64>,
+) -> usize {
     let (Some(frames), Some(channels)) = (frames, channels) else {
         return 0;
     };
-    let rate = rate.unwrap_or(48_000) as u64;
     let wanted = frames.saturating_mul(channels as u64);
-    let cap = wanted.min(rate * channels as u64 * 60).min(8 * 1024 * 1024);
+    let cap = if let Some(bytes) = source_bytes {
+        wanted
+            .min(bytes.saturating_mul(64))
+            .min(MAX_DECODE_SAMPLES as u64)
+    } else {
+        let rate = rate.unwrap_or(48_000) as u64;
+        wanted.min(rate * channels as u64 * 60).min(8 * 1024 * 1024)
+    };
     usize::try_from(cap).unwrap_or(0)
 }
 
@@ -337,7 +364,9 @@ fn mp4_child<'a>(data: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
 /// AAC decoders emit priming frames before the real signal, and MP4 edit lists
 /// record how many via an `elst` `media_time`. Symphonia parses that box but
 /// does not expose it, so read the first audio track's edit list directly.
-/// Returns `None` for anything that does not look like a sound track edit.
+/// Rejects anything whose first box is not `ftyp`, so no separate format sniff
+/// open is needed. Returns `None` for anything that does not look like a sound
+/// track edit.
 fn mp4_priming(path: &str) -> Option<u64> {
     use std::io::{Read, Seek, SeekFrom};
 
@@ -356,6 +385,9 @@ fn mp4_priming(path: &str) -> Option<u64> {
             file.read_exact(&mut header[..8]).ok()?;
             let mut size = u32::from_be_bytes(header[..4].try_into().ok()?) as u64;
             let kind: [u8; 4] = header[4..8].try_into().ok()?;
+            if offset == 0 && &kind != b"ftyp" {
+                return None;
+            }
             let mut header_len = 8u64;
             if size == 1 {
                 file.read_exact(&mut header[8..16]).ok()?;
@@ -373,7 +405,10 @@ fn mp4_priming(path: &str) -> Option<u64> {
                 if payload > 32 * 1024 * 1024 {
                     return None;
                 }
-                let mut buf = vec![0u8; payload as usize];
+                let len = usize::try_from(payload).ok()?;
+                let mut buf = Vec::new();
+                buf.try_reserve_exact(len).ok()?;
+                buf.resize(len, 0);
                 file.read_exact(&mut buf).ok()?;
                 break buf;
             }
@@ -420,17 +455,6 @@ fn priming_from_moov(moov: &[u8]) -> Option<u64> {
     }
 
     None
-}
-
-/// True when the file starts with an ISO-BMFF `ftyp` box.
-fn is_mp4(path: &str) -> bool {
-    use std::io::Read;
-
-    let mut header = [0u8; 8];
-    File::open(path)
-        .and_then(|mut f| f.read_exact(&mut header))
-        .map(|_| &header[4..8] == b"ftyp")
-        .unwrap_or(false)
 }
 
 /// Appends a decoded chunk, skipping the first `skip` samples of the file.
@@ -570,7 +594,12 @@ fn decode_stream_range(
 }
 
 fn probe_bytes(data: &[u8]) -> Result<Box<dyn FormatReader>, String> {
-    let reader = Box::new(std::io::Cursor::new(data.to_vec()));
+    let mut buffer = Vec::new();
+    buffer
+        .try_reserve_exact(data.len())
+        .map_err(|_| format!("Cannot allocate {} bytes for audio data", data.len()))?;
+    buffer.extend_from_slice(data);
+    let reader = Box::new(std::io::Cursor::new(buffer));
     let mss = MediaSourceStream::new(reader, Default::default());
     symphonia::default::get_probe()
         .probe(
@@ -598,7 +627,12 @@ pub(crate) fn decode_bytes(data: &[u8]) -> Result<Audio, String> {
 
 fn decode_bytes_full(data: &[u8]) -> Result<Audio, String> {
     let format = probe_bytes(data)?;
-    decode_format(format, mp4_priming_bytes(data), "audio data")
+    decode_format(
+        format,
+        || mp4_priming_bytes(data),
+        Some(data.len() as u64),
+        "audio data",
+    )
 }
 
 /// Same options as `decode_with_options`, for audio bytes already in memory.
@@ -615,20 +649,16 @@ pub(crate) fn decode_bytes_with_options(
 }
 
 fn decode_symphonia(path: &str) -> Result<Audio, String> {
-    let format = open(path)?;
-    let priming = if is_mp4(path) {
-        mp4_priming(path)
-    } else {
-        None
-    };
-    decode_format(format, priming, path)
+    let (format, source_bytes) = open_with_len(path)?;
+    decode_format(format, || mp4_priming(path), source_bytes, path)
 }
 
-/// Shared decode loop: a probed container, an optional MP4 priming value, and a
-/// label for error messages.
+/// Shared decode loop: a probed container, a lazy MP4 priming source, the
+/// source size when known, and a label for error messages.
 fn decode_format(
     mut format: Box<dyn FormatReader>,
-    priming: Option<u64>,
+    priming: impl FnOnce() -> Option<u64>,
+    source_bytes: Option<u64>,
     label: &str,
 ) -> Result<Audio, String> {
     // Codec params are not always complete (AAC in MP4 has no channel layout
@@ -670,8 +700,15 @@ fn decode_format(
     };
 
     // One allocation for the whole file instead of repeated Vec growth.
-    // MP3/OGG declare the delay; AAC in MP4 only records it in the edit list.
-    delay = delay.or_else(|| priming.map(|frames| frames.min(u32::MAX as u64) as u32));
+    // MP3/OGG declare the delay; AAC/ALAC in MP4 only record it in the edit
+    // list, so touch the file/bytes again only when no header delay exists.
+    if !trims_in_decoder(codec)
+        && delay.is_none()
+        && pre_skip.is_none()
+        && matches!(codec, CODEC_ID_AAC | CODEC_ID_ALAC)
+    {
+        delay = priming().map(|frames| frames.min(u32::MAX as u64) as u32);
+    }
     // Opus in WebM keeps the pre-skip in OpusHead instead of Track.delay.
     delay = delay.or(pre_skip);
     // Symphonia 0.6's MP3/Vorbis decoders already drop delay and padding.
@@ -681,10 +718,10 @@ fn decode_format(
     }
 
     let mut samples = Vec::new();
-    let prealloc = prealloc_capacity(n_frames, channels, sample_rate);
+    let prealloc = prealloc_capacity(n_frames, channels, sample_rate, source_bytes);
     if prealloc > 0 {
         samples
-            .try_reserve(prealloc)
+            .try_reserve_exact(prealloc)
             .map_err(|_| format!("Cannot allocate {prealloc} decoded samples for '{label}'"))?;
     }
     let mut packet_samples: Vec<f32> = Vec::new();
@@ -735,15 +772,25 @@ fn decode_format(
         sample_rate.get_or_insert(rate);
         channels.get_or_insert(decoded_channels);
 
-        // Symphonia 0.6 converts every sample format to f32 and interleaves
-        // while copying; the buffer is reused for every packet.
-        decoded.copy_to_vec_interleaved::<f32>(&mut packet_samples);
         let ch = channels.unwrap_or(0) as usize;
         let owed =
             *leading_skip.get_or_insert_with(|| (delay.unwrap_or(0) as usize).saturating_mul(ch));
-        let to_append = packet_samples.len().saturating_sub(owed);
-        reserve_decoded_samples(&mut samples, to_append, MAX_DECODE_SAMPLES, label)?;
-        leading_skip = Some(append_skipping(&mut samples, &packet_samples, owed));
+        if owed == 0 {
+            // No leading trim left: copy straight into the output buffer so
+            // samples are written once instead of staging in `packet_samples`.
+            let count = decoded.samples_interleaved();
+            reserve_decoded_samples(&mut samples, count, MAX_DECODE_SAMPLES, label)?;
+            let start = samples.len();
+            samples.resize(start + count, 0.0);
+            decoded.copy_to_slice_interleaved::<f32, _>(&mut samples[start..]);
+        } else {
+            // Symphonia 0.6 converts every sample format to f32 and interleaves
+            // while copying; the buffer is reused until the delay is consumed.
+            decoded.copy_to_vec_interleaved::<f32>(&mut packet_samples);
+            let to_append = packet_samples.len().saturating_sub(owed);
+            reserve_decoded_samples(&mut samples, to_append, MAX_DECODE_SAMPLES, label)?;
+            leading_skip = Some(append_skipping(&mut samples, &packet_samples, owed));
+        }
     }
 
     if samples.is_empty() {
@@ -791,15 +838,38 @@ pub(crate) fn convert_channels(samples: &[f32], src: u16, dst: u16) -> Vec<f32> 
         return samples.to_vec();
     }
 
+    if src == 2 && dst == 1 {
+        let mut out = Vec::with_capacity(samples.len() / 2);
+        out.extend(
+            samples
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|frame| (frame[0] + frame[1]) * 0.5),
+        );
+        return out;
+    }
+
+    if src == 1 && dst == 2 {
+        let mut out = Vec::with_capacity(samples.len() * 2);
+        for &sample in samples {
+            out.push(sample);
+            out.push(sample);
+        }
+        return out;
+    }
+
     if dst == 1 && src > 1 {
         // Sum and average every channel. A surround layout would want proper
         // downmix coefficients, but averaging beats silently keeping only the
         // left channel.
         let frames = samples.len() / src;
         let scale = 1.0 / src as f32;
-        return (0..frames)
-            .map(|frame| samples[frame * src..(frame + 1) * src].iter().sum::<f32>() * scale)
-            .collect();
+        let mut out = Vec::with_capacity(frames);
+        for frame in samples.chunks_exact(src) {
+            out.push(frame.iter().sum::<f32>() * scale);
+        }
+        return out;
     }
 
     let frames = samples.len() / src;
@@ -900,6 +970,9 @@ pub(crate) struct Resampler {
     /// Frames of filter delay still to drop from the output; without this the
     /// stream starts a few milliseconds of silence late.
     skip_output: usize,
+    /// Reusable output buffer for `process_into_buffer`; sized once and reused
+    /// on every chunk instead of allocating a new Vec per call.
+    scratch: Vec<f32>,
 }
 
 /// Chunk size for streaming resampling: 1024 frames keeps the filter sharp
@@ -937,6 +1010,7 @@ impl Resampler {
             pending: Vec::new(),
             pending_offset: 0,
             skip_output,
+            scratch: Vec::new(),
         }
     }
 
@@ -1009,19 +1083,35 @@ impl Resampler {
                 partial_len: Some(frames),
                 active_channels_mask: None,
             };
-            let data = match inner.process(&adapter, Some(&indexing)) {
-                Ok(resampled) => resampled.take_data(),
-                Err(_) => break,
+            let out_frames = inner.output_frames_next();
+            let out_samples = out_frames * channels;
+            if self.scratch.len() < out_samples {
+                self.scratch.resize(out_samples, 0.0);
+            }
+            let produced = {
+                let Ok(mut out_adapter) =
+                    rubato::audioadapter_buffers::direct::InterleavedSlice::new_mut(
+                        &mut self.scratch[..out_samples],
+                        channels,
+                        out_frames,
+                    )
+                else {
+                    break;
+                };
+                match inner.process_into_buffer(&adapter, &mut out_adapter, Some(&indexing)) {
+                    Ok((_, produced)) => produced.min(out_frames),
+                    Err(_) => break,
+                }
             };
             // Subsequent iterations pump zeros to release the filter tail.
             self.pending.clear();
             self.pending_offset = 0;
-            let drop = self.skip_output.min(data.len() / channels);
+            let data_len = produced * channels;
+            let drop = self.skip_output.min(data_len / channels);
             self.skip_output -= drop;
             let remaining = expected - self.output_frames as u128;
-            let take =
-                (data.len() / channels - drop).min(remaining.min(usize::MAX as u128) as usize);
-            out.extend_from_slice(&data[drop * channels..(drop + take) * channels]);
+            let take = (data_len / channels - drop).min(remaining.min(usize::MAX as u128) as usize);
+            out.extend_from_slice(&self.scratch[drop * channels..(drop + take) * channels]);
             self.output_frames += take as u64;
         }
         out
@@ -1053,20 +1143,35 @@ impl Resampler {
             ) else {
                 break;
             };
-            match inner.process(&adapter, None) {
-                Ok(resampled) => {
-                    self.pending_offset = end;
-                    let mut data = resampled.take_data();
-                    if self.skip_output > 0 {
-                        let drop = (self.skip_output * channels).min(data.len());
-                        data.drain(..drop);
-                        self.skip_output -= drop / channels.max(1);
-                    }
-                    self.output_frames += (data.len() / channels) as u64;
-                    out.extend_from_slice(&data);
-                }
-                Err(_) => break,
+            let out_frames = inner.output_frames_next();
+            let out_samples = out_frames * channels;
+            if self.scratch.len() < out_samples {
+                self.scratch.resize(out_samples, 0.0);
             }
+            let Ok(mut out_adapter) =
+                rubato::audioadapter_buffers::direct::InterleavedSlice::new_mut(
+                    &mut self.scratch[..out_samples],
+                    channels,
+                    out_frames,
+                )
+            else {
+                break;
+            };
+            let produced = match inner.process_into_buffer(&adapter, &mut out_adapter, None) {
+                Ok((_, produced)) => produced.min(out_frames),
+                Err(_) => break,
+            };
+            self.pending_offset = end;
+            let data_len = produced * channels;
+            let skipped = if self.skip_output > 0 {
+                let drop = (self.skip_output * channels).min(data_len);
+                self.skip_output -= drop / channels.max(1);
+                drop
+            } else {
+                0
+            };
+            self.output_frames += ((data_len - skipped) / channels) as u64;
+            out.extend_from_slice(&self.scratch[skipped..data_len]);
         }
         self.compact_pending();
         out
@@ -1134,13 +1239,7 @@ pub(crate) struct Stream {
 impl Stream {
     pub fn open(path: &str) -> Result<Self, String> {
         let format = open(path)?;
-        Self::from_format(format, path, || {
-            if is_mp4(path) {
-                mp4_priming(path)
-            } else {
-                None
-            }
-        })
+        Self::from_format(format, path, || mp4_priming(path))
     }
 
     fn open_bytes(data: &[u8]) -> Result<Self, String> {
@@ -1183,7 +1282,14 @@ impl Stream {
         } else {
             declared_delay
                 .or(pre_skip)
-                .or_else(|| priming().map(|frames| frames.min(u32::MAX as u64) as u32))
+                .or_else(|| {
+                    // Only AAC/ALAC in MP4/M4A carry priming in the edit list.
+                    if matches!(codec, CODEC_ID_AAC | CODEC_ID_ALAC) {
+                        priming().map(|frames| frames.min(u32::MAX as u64) as u32)
+                    } else {
+                        None
+                    }
+                })
                 .unwrap_or(0)
         };
         // n_frames is the playable frame count in 0.6. Ogg includes the delay
@@ -1645,25 +1751,52 @@ mod tests {
     #[test]
     fn prealloc_is_capped_and_overflow_safe() {
         // 2 hours of 44.1k stereo must not reserve the whole file up front.
-        let huge = prealloc_capacity(Some(44_100 * 2 * 7200), Some(2), Some(44_100));
+        let huge = prealloc_capacity(Some(44_100 * 2 * 7200), Some(2), Some(44_100), None);
         assert_eq!(huge, 44_100 * 2 * 60);
         // A short file gets an exact reservation.
         assert_eq!(
-            prealloc_capacity(Some(44_100), Some(2), Some(44_100)),
+            prealloc_capacity(Some(44_100), Some(2), Some(44_100), None),
             44_100 * 2
         );
         // Unknown metadata reserves nothing rather than guessing.
-        assert_eq!(prealloc_capacity(None, Some(2), Some(44_100)), 0);
+        assert_eq!(prealloc_capacity(None, Some(2), Some(44_100), None), 0);
         // u64::MAX frames must not wrap on 64-bit or panic.
         assert_eq!(
-            prealloc_capacity(Some(u64::MAX), Some(2), Some(44_100)),
+            prealloc_capacity(Some(u64::MAX), Some(2), Some(44_100), None),
             44_100 * 2 * 60
         );
         // A time limit alone trusts the declared sample rate and channel
         // count, allowing corrupt metadata to reserve terabytes up front.
         assert_eq!(
-            prealloc_capacity(Some(u64::MAX), Some(u16::MAX), Some(u32::MAX)),
+            prealloc_capacity(Some(u64::MAX), Some(u16::MAX), Some(u32::MAX), None),
             8 * 1024 * 1024
+        );
+
+        // A tiny hostile file claiming billions of frames reserves only 64
+        // samples per source byte instead of the old 32 MiB ceiling.
+        assert_eq!(
+            prealloc_capacity(Some(u64::MAX), Some(2), Some(44_100), Some(1024)),
+            1024 * 64
+        );
+        // Even a huge file cannot exceed the absolute decode cap.
+        assert_eq!(
+            prealloc_capacity(Some(u64::MAX), Some(2), Some(44_100), Some(u64::MAX)),
+            MAX_DECODE_SAMPLES
+        );
+        // A real 10-minute stereo WAV reserves its exact final length once,
+        // beyond the old one-minute / 8 Mi-sample ceilings.
+        let frames_10m = 48_000u64 * 60 * 10;
+        let samples_10m = frames_10m * 2;
+        let wav_bytes = samples_10m * 2 + 44;
+        assert_eq!(
+            prealloc_capacity(Some(frames_10m), Some(2), Some(48_000), Some(wav_bytes)),
+            samples_10m as usize
+        );
+        // A large file with a small declared frame count reserves only the
+        // declared decoded length, not the byte-scaled ceiling.
+        assert_eq!(
+            prealloc_capacity(Some(48_000), Some(2), Some(48_000), Some(100 * 1024 * 1024)),
+            48_000 * 2
         );
     }
 
@@ -1735,9 +1868,120 @@ mod tests {
         let path = std::env::temp_dir().join(format!("sound_rs_junk_{}.m4a", std::process::id()));
         std::fs::write(&path, b"not an mp4 file at all").unwrap();
         let priming = mp4_priming(path.to_str().unwrap());
+        // A moov box behind a non-ftyp first box is not an MP4 file.
+        let mut deceptive = Vec::new();
+        deceptive.extend(8u32.to_be_bytes());
+        deceptive.extend(b"free");
+        deceptive.extend(16u32.to_be_bytes());
+        deceptive.extend(b"moov");
+        deceptive.extend([0u8; 8]);
+        std::fs::write(&path, &deceptive).unwrap();
+        let deceptive_priming = mp4_priming(path.to_str().unwrap());
         std::fs::remove_file(&path).ok();
         assert_eq!(priming, None);
-        assert!(!is_mp4("/nonexistent"), "missing files are not mp4");
+        assert_eq!(deceptive_priming, None);
+        assert_eq!(mp4_priming("/nonexistent"), None);
+    }
+
+    #[test]
+    fn probe_info_rejects_zero_rate_and_channel_headers() {
+        fn crafted_wav(rate: u32, channels: u16) -> Vec<u8> {
+            let mut buf = Vec::new();
+            buf.extend(b"RIFF");
+            buf.extend(36u32.to_le_bytes());
+            buf.extend(b"WAVEfmt ");
+            buf.extend(16u32.to_le_bytes());
+            buf.extend(1u16.to_le_bytes());
+            buf.extend(channels.to_le_bytes());
+            buf.extend(rate.to_le_bytes());
+            buf.extend(rate.to_le_bytes());
+            buf.extend(2u16.to_le_bytes());
+            buf.extend(16u16.to_le_bytes());
+            buf.extend(b"data");
+            buf.extend(0u32.to_le_bytes());
+            buf
+        }
+
+        let path =
+            std::env::temp_dir().join(format!("sound_rs_zero_rate_{}.wav", std::process::id()));
+        std::fs::write(&path, crafted_wav(0, 1)).unwrap();
+        let path_str = path.to_str().unwrap().to_string();
+        let Err(rate_err) = probe_info(&path_str) else {
+            panic!("0 Hz header accepted by probe_info");
+        };
+        let Err(details_err) = details(&path_str) else {
+            panic!("0 Hz header accepted by details");
+        };
+        let Err(duration_err) = duration_seconds(&path_str) else {
+            panic!("0 Hz header accepted by duration_seconds");
+        };
+        let Err(info_err) = info_or_decode(&path_str) else {
+            panic!("0 Hz header accepted by info_or_decode");
+        };
+
+        std::fs::write(&path, crafted_wav(44_100, 0)).unwrap();
+        let Err(channel_err) = probe_info(&path_str) else {
+            panic!("0-channel header accepted by probe_info");
+        };
+        std::fs::remove_file(&path).ok();
+
+        assert!(rate_err.contains("sample rate"), "{rate_err}");
+        assert!(details_err.contains("sample rate"), "{details_err}");
+        assert!(duration_err.contains("sample rate"), "{duration_err}");
+        assert!(info_err.contains("sample rate"), "{info_err}");
+        assert!(channel_err.contains("channel"), "{channel_err}");
+    }
+
+    #[test]
+    fn convert_channels_fast_paths_match_general_behavior() {
+        let stereo: Vec<f32> = (0..2048 * 2)
+            .map(|i| ((i * 7) as f32 * 0.13).sin() * 0.5)
+            .collect();
+        let mono = convert_channels(&stereo, 2, 1);
+        assert_eq!(mono.len(), 2048);
+        for (i, out) in mono.iter().enumerate() {
+            let expected = (stereo[2 * i] + stereo[2 * i + 1]) * 0.5;
+            assert_eq!(*out, expected, "frame {i}");
+        }
+        // A trailing partial frame is ignored, matching the general `len / src` rule.
+        assert_eq!(convert_channels(&[0.5, -0.25, 9.0], 2, 1), vec![0.125]);
+
+        let mono_src: Vec<f32> = (0..2048).map(|i| (i as f32 * 0.01).sin()).collect();
+        let stereo_out = convert_channels(&mono_src, 1, 2);
+        assert_eq!(stereo_out.len(), mono_src.len() * 2);
+        for (i, &sample) in mono_src.iter().enumerate() {
+            assert_eq!(
+                &stereo_out[2 * i..2 * i + 2],
+                &[sample, sample],
+                "frame {i}"
+            );
+        }
+    }
+
+    #[test]
+    fn direct_decode_matches_bytes_for_file_formats() {
+        for name in [
+            "tone.wav",
+            "tone.flac",
+            "tone.mp3",
+            "tone.m4a",
+            "tone_alac.m4a",
+            "tone_opus_stereo.opus",
+            "tone_opus_stereo.webm",
+        ] {
+            let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            let from_file = decode(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let from_bytes = decode_bytes(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(
+                (from_bytes.sample_rate, from_bytes.channels),
+                (from_file.sample_rate, from_file.channels),
+                "{name}"
+            );
+            assert_eq!(from_bytes.samples, from_file.samples, "{name}");
+        }
     }
 
     #[test]
@@ -2078,7 +2322,7 @@ mod tests {
         let baseline = decode(&path).unwrap();
 
         let format = Box::new(ForeignTrackInjector::new(open(&path).unwrap()));
-        let decoded = decode_format(format, None, "wrapped").unwrap();
+        let decoded = decode_format(format, || None, None, "wrapped").unwrap();
         assert_eq!(
             (decoded.sample_rate, decoded.channels),
             (baseline.sample_rate, baseline.channels)
