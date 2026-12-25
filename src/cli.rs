@@ -97,11 +97,41 @@ pub(crate) fn validate_wav_output(path: &str) -> Result<(), String> {
 
 fn temp_wav_path(path: &str) -> String {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
     format!(
-        "{path}.{}.{}.tmp",
+        "{path}.{}.{}.{}.tmp",
         std::process::id(),
+        nanos,
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     )
+}
+
+fn create_temp_wav_with(
+    path: &str,
+    mut candidate: impl FnMut() -> String,
+) -> Result<(String, std::fs::File), String> {
+    for _ in 0..64 {
+        let temp = candidate();
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+        {
+            Ok(file) => return Ok((temp, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("Cannot create '{temp}': {error}")),
+        }
+    }
+    Err(format!(
+        "Cannot create a temporary file next to '{path}': too many filename collisions"
+    ))
+}
+
+fn create_temp_wav(path: &str) -> Result<(String, std::fs::File), String> {
+    create_temp_wav_with(path, || temp_wav_path(path))
 }
 
 fn replace_file(temp: &str, path: &str) -> Result<(), String> {
@@ -193,10 +223,8 @@ pub(crate) fn stream_convert(
         None
     };
 
-    let temp = temp_wav_path(output);
+    let (temp, file) = create_temp_wav(output)?;
     let mut cleanup = TempCleanup::new(temp.clone());
-    let file =
-        std::fs::File::create(&temp).map_err(|error| format!("Cannot create '{temp}': {error}"))?;
     let inner = std::io::BufWriter::with_capacity(64 * 1024, file);
     let mut encoder = writer::WavStream::new(inner, target_channels, target_rate, subtype)
         .map_err(|error| error.to_string())?;
@@ -1214,6 +1242,112 @@ mod tests {
         assert_eq!((levels.peak_db, levels.rms_db), (None, None));
         let json: serde_json::Value =
             serde_json::from_str(&levels_output("silent.wav", &levels, true)).unwrap();
+        assert!(json["peak_db"].is_null());
+        assert!(json["rms_db"].is_null());
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn create_temp_wav_skips_existing_collision_without_overwriting() {
+        let directory = temp_dir("temp_collision");
+        let base = directory.join("out.wav");
+        let base = base.to_str().unwrap().to_string();
+        let occupied = format!("{base}.occupied.tmp");
+        std::fs::write(&occupied, b"occupied").unwrap();
+
+        let candidates = [occupied.clone(), format!("{base}.fresh.tmp")];
+        let mut index = 0;
+        let (temp, file) = create_temp_wav_with(&base, || {
+            let candidate = candidates[index].clone();
+            index += 1;
+            candidate
+        })
+        .unwrap();
+        drop(file);
+        assert_eq!(temp, candidates[1]);
+        assert_eq!(std::fs::read(&occupied).unwrap(), b"occupied");
+        assert!(std::path::Path::new(&temp).is_file());
+
+        let error = create_temp_wav_with(&base, || occupied.clone()).unwrap_err();
+        assert!(error.contains("collisions"), "{error}");
+        assert_eq!(std::fs::read(&occupied).unwrap(), b"occupied");
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn stream_convert_failure_cleans_temp_and_preserves_destination() {
+        let directory = temp_dir("convert_cleanup");
+        let bad = directory.join("nonfinite.wav");
+        let mut bytes = writer::wav_bytes(&[0.0], 1, 8_000, writer::Subtype::Float32).unwrap();
+        bytes[44..48].copy_from_slice(&f32::NAN.to_le_bytes());
+        std::fs::write(&bad, bytes).unwrap();
+        let destination = directory.join("keep.wav");
+        std::fs::write(&destination, b"existing").unwrap();
+
+        let error = stream_convert(
+            bad.to_str().unwrap(),
+            destination.to_str().unwrap(),
+            writer::Subtype::Pcm16,
+            None,
+            false,
+        )
+        .unwrap_err();
+        assert!(error.contains("finite"), "{error}");
+        assert_eq!(std::fs::read(&destination).unwrap(), b"existing");
+        let leftovers: Vec<_> = std::fs::read_dir(&directory)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temp files left behind: {leftovers:?}"
+        );
+
+        let missing = directory.join("missing").join("out.wav");
+        let error = stream_convert(
+            &fixture("tone.wav"),
+            missing.to_str().unwrap(),
+            writer::Subtype::Pcm16,
+            None,
+            false,
+        )
+        .unwrap_err();
+        assert!(error.contains("Cannot create"), "{error}");
+        assert!(!missing.parent().unwrap().exists());
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn stream_levels_reports_zero_frames_without_nan() {
+        let directory = temp_dir("levels_empty");
+        let empty = directory.join("empty.wav");
+        writer::write(
+            empty.to_str().unwrap(),
+            &[],
+            2,
+            44_100,
+            writer::Subtype::Pcm16,
+        )
+        .unwrap();
+        let levels = stream_levels(empty.to_str().unwrap()).unwrap();
+        assert_eq!((levels.sample_rate, levels.channels), (44_100, 2));
+        assert_eq!(levels.frames, 0);
+        assert_eq!(levels.duration_seconds, 0.0);
+        assert_eq!(levels.peak, 0.0);
+        assert_eq!(levels.rms, 0.0);
+        assert_eq!(levels.peak_db, None);
+        assert_eq!(levels.rms_db, None);
+        assert!(levels.duration_seconds.is_finite());
+        assert!(levels.peak.is_finite());
+        assert!(levels.rms.is_finite());
+
+        let json: serde_json::Value =
+            serde_json::from_str(&levels_output("empty.wav", &levels, true)).unwrap();
+        assert_eq!(json["frames"].as_u64(), Some(0));
+        assert_eq!(json["duration_seconds"].as_f64(), Some(0.0));
+        assert_eq!(json["peak"].as_f64(), Some(0.0));
+        assert_eq!(json["rms"].as_f64(), Some(0.0));
         assert!(json["peak_db"].is_null());
         assert!(json["rms_db"].is_null());
         std::fs::remove_dir_all(&directory).ok();

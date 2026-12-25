@@ -3,10 +3,12 @@
 import json
 import math
 import pathlib
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import wave
 
 import sound_rs
 
@@ -104,6 +106,59 @@ class CliTests(unittest.TestCase):
         self.assertIn("frames       11025", human.stdout)
         self.assertIn("peak", human.stdout)
         self.assertIn("rms", human.stdout)
+
+    def test_levels_zero_frame_json_reports_nulls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            empty = pathlib.Path(directory) / "empty.wav"
+            with wave.open(str(empty), "wb") as output:
+                output.setnchannels(2)
+                output.setsampwidth(2)
+                output.setframerate(44100)
+                output.writeframes(b"")
+            result = run_cli("levels", empty, "--json")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("NaN", result.stdout)
+            self.assertNotIn("Infinity", result.stdout)
+            data = json.loads(result.stdout)
+            self.assertEqual((data["sample_rate"], data["channels"]), (44100, 2))
+            self.assertEqual(data["frames"], 0)
+            self.assertEqual(data["duration_seconds"], 0.0)
+            self.assertEqual(data["peak"], 0.0)
+            self.assertEqual(data["rms"], 0.0)
+            self.assertIsNone(data["peak_db"])
+            self.assertIsNone(data["rms_db"])
+            for key in ("duration_seconds", "peak", "rms"):
+                self.assertTrue(math.isfinite(data[key]), (key, data[key]))
+
+    def test_convert_failure_leaves_no_temp_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory = pathlib.Path(directory)
+            bad = directory / "nonfinite.wav"
+            data = struct.pack("<f", float("nan"))
+            header = struct.pack(
+                "<4sI4s4sIHHIIHH4sI",
+                b"RIFF",
+                36 + len(data),
+                b"WAVE",
+                b"fmt ",
+                16,
+                3,
+                1,
+                8000,
+                32000,
+                4,
+                32,
+                b"data",
+                len(data),
+            )
+            bad.write_bytes(header + data)
+            output = directory / "out.wav"
+            output.write_bytes(b"existing")
+            result = run_cli("convert", bad, output)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("finite", result.stderr)
+            self.assertEqual(output.read_bytes(), b"existing")
+            self.assertEqual(list(directory.glob("*.tmp")), [])
 
     def test_edit_writes_trimmed_faded_normalized_wav(self):
         with tempfile.TemporaryDirectory() as directory:

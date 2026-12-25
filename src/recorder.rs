@@ -520,11 +520,64 @@ impl Recorder {
 
 fn temp_wav_path(path: &str) -> String {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
     format!(
-        "{path}.{}.{}.tmp",
+        "{path}.{}.{}.{}.tmp",
         std::process::id(),
+        nanos,
         NEXT.fetch_add(1, Ordering::Relaxed)
     )
+}
+
+fn create_temp_wav_with(
+    path: &str,
+    mut candidate: impl FnMut() -> String,
+) -> Result<(String, std::fs::File), String> {
+    for _ in 0..64 {
+        let temp = candidate();
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+        {
+            Ok(file) => return Ok((temp, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("Cannot create '{temp}': {error}")),
+        }
+    }
+    Err(format!(
+        "Cannot create a temporary file next to '{path}': too many filename collisions"
+    ))
+}
+
+fn create_temp_wav(path: &str) -> Result<(String, std::fs::File), String> {
+    create_temp_wav_with(path, || temp_wav_path(path))
+}
+
+struct TempCleanup {
+    path: String,
+    keep: bool,
+}
+
+impl TempCleanup {
+    fn new(path: String) -> Self {
+        Self { path, keep: false }
+    }
+
+    fn keep(&mut self) {
+        self.keep = true;
+    }
+}
+
+impl Drop for TempCleanup {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
 }
 
 fn replace_file(temp: &str, path: &str) -> Result<(), String> {
@@ -589,17 +642,11 @@ impl Recorder {
         crate::writer::validate_size(limit_samples, channels, rate, subtype)
             .map_err(|message| error_with("usage", message))?;
 
-        let temp = temp_wav_path(path);
-        let file = std::fs::File::create(&temp)
-            .map_err(|e| error_with("io", format!("Cannot create '{temp}': {e}")))?;
+        let (temp, file) = create_temp_wav(path).map_err(|error| error_with("io", error))?;
+        let mut cleanup = TempCleanup::new(temp.clone());
         let inner = std::io::BufWriter::with_capacity(64 * 1024, file);
-        let stream = match WavStream::new(inner, channels, rate, subtype) {
-            Ok(stream) => stream,
-            Err(error) => {
-                let _ = std::fs::remove_file(&temp);
-                return Err(error_with(error.code(), error.to_string()));
-            }
-        };
+        let stream = WavStream::new(inner, channels, rate, subtype)
+            .map_err(|error| error_with(error.code(), error.to_string()))?;
 
         let ring_channels = channels as usize;
         let capacity = (rate as usize)
@@ -612,32 +659,23 @@ impl Recorder {
             producer,
             status: status.clone(),
         };
-        let stream_handle = match input.build(capture) {
-            Ok(stream) => stream,
-            Err(message) => {
-                let _ = std::fs::remove_file(&temp);
-                return Err(error_with("device", message));
-            }
-        };
+        let stream_handle = input
+            .build(capture)
+            .map_err(|message| error_with("device", message))?;
         let collector_status = status.clone();
         let collector_limit = Some(limit_samples);
-        let collector = match std::thread::Builder::new()
+        let collector = std::thread::Builder::new()
             .name("sound-rs-capture".to_string())
             .spawn(move || collect_to_stream(consumer, collector_status, stream, collector_limit))
-        {
-            Ok(collector) => collector,
-            Err(error) => {
-                let _ = std::fs::remove_file(&temp);
-                return Err(error_with(
+            .map_err(|error| {
+                error_with(
                     "unsupported",
                     format!("Cannot start recording collector: {error}"),
-                ));
-            }
-        };
+                )
+            })?;
         if let Err(error) = stream_handle.play() {
             drop(stream_handle);
             let _ = py.detach(move || collector.join());
-            let _ = std::fs::remove_file(&temp);
             return Err(error_with("device", format!("Capture failed: {error}")));
         }
         self.capture = status.clone();
@@ -658,17 +696,12 @@ impl Recorder {
         });
         let result = self.finish_capture(py);
         match result {
-            Ok(_) => match replace_file(&temp, path) {
-                Ok(()) => Ok(()),
-                Err(message) => {
-                    let _ = std::fs::remove_file(&temp);
-                    Err(error_with("io", message))
-                }
-            },
-            Err(error) => {
-                let _ = std::fs::remove_file(&temp);
-                Err(error.into_pyerr())
+            Ok(_) => {
+                replace_file(&temp, path).map_err(|message| error_with("io", message))?;
+                cleanup.keep();
+                Ok(())
             }
+            Err(error) => Err(error.into_pyerr()),
         }
     }
 
@@ -959,5 +992,46 @@ mod tests {
         .is_err());
         assert_eq!(std::fs::read(&destination).unwrap(), b"new");
         std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn create_temp_wav_skips_existing_collision_without_overwriting() {
+        let directory =
+            std::env::temp_dir().join(format!("sound_rs_collision_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let base = directory.join("out.wav");
+        let base = base.to_str().unwrap().to_string();
+        let occupied = format!("{base}.occupied.tmp");
+        std::fs::write(&occupied, b"occupied").unwrap();
+
+        let candidates = [occupied.clone(), format!("{base}.fresh.tmp")];
+        let mut index = 0;
+        let (temp, file) = create_temp_wav_with(&base, || {
+            let candidate = candidates[index].clone();
+            index += 1;
+            candidate
+        })
+        .unwrap();
+        drop(file);
+        assert_eq!(temp, candidates[1]);
+        assert_eq!(std::fs::read(&occupied).unwrap(), b"occupied");
+        assert!(std::path::Path::new(&temp).is_file());
+
+        let error = create_temp_wav_with(&base, || occupied.clone()).unwrap_err();
+        assert!(error.contains("collisions"), "{error}");
+        assert_eq!(std::fs::read(&occupied).unwrap(), b"occupied");
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn create_temp_wav_fails_cleanly_when_parent_directory_is_missing() {
+        let directory =
+            std::env::temp_dir().join(format!("sound_rs_missing_parent_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let path = directory.join("out.wav");
+        let error = create_temp_wav(path.to_str().unwrap()).unwrap_err();
+        assert!(error.contains("Cannot create"), "{error}");
+        assert!(!directory.exists());
     }
 }
