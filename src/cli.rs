@@ -22,7 +22,8 @@ Usage
   soundrs <command> [options]
   soundrs play <file> [--device <name>] [--volume <0-4>]
   soundrs info <file> [--json]
-  soundrs convert <input> <output.wav> [--subtype pcm16|pcm24|float32]
+  soundrs levels <file> [--json]
+  soundrs convert <input> <output.wav> [--subtype pcm16|pcm24|float32] [--sample-rate <hz>] [--mono]
   soundrs edit <input> <output.wav> [edit options]
   soundrs devices
   soundrs docs
@@ -37,8 +38,12 @@ Commands
   info     Sample rate, channels and duration.
            Reads the header when complete; decodes only when duration/format info is missing.
            --json            one line of JSON instead of the human output
+  levels   Measure peak, RMS and decibel levels in a streaming pass.
+           --json            one line of JSON instead of the human output
   convert  Decode any supported file and write it as WAV.
            --subtype pcm16|pcm24|float32   sample format, default pcm16
+           --sample-rate <hz>              resample to this rate
+           --mono                          downmix to mono
   edit     Trim, gain, fade and normalize, then write WAV.
            --start <s> --end <s>            trim window in seconds (end defaults to file end)
            --gain <db>                      amplitude gain in dB (10 ** (db / 20))
@@ -49,12 +54,280 @@ Commands
            Order: trim, gain, fade, normalize.
   devices  Output devices, one per line.
   docs     Print the documentation link.
-  mcp      Run the Model Context Protocol stdio server (audio_info, convert, edit_audio).
+  mcp      Run the Model Context Protocol stdio server (audio_info, audio_levels, convert, edit_audio).
 
 Links
   Documentation  {docs}
   Source         {source}
 ";
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ConvertSummary {
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub frames: u64,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Levels {
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub frames: u64,
+    pub duration_seconds: f64,
+    pub peak: f64,
+    pub rms: f64,
+    pub peak_db: Option<f64>,
+    pub rms_db: Option<f64>,
+}
+
+pub(crate) fn validate_wav_output(path: &str) -> Result<(), String> {
+    let extension = std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if extension != "wav" {
+        return Err(format!(
+            "Only .wav can be written so far (got '.{extension}'); save as WAV or convert afterwards"
+        ));
+    }
+    Ok(())
+}
+
+fn temp_wav_path(path: &str) -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    format!(
+        "{path}.{}.{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )
+}
+
+fn replace_file(temp: &str, path: &str) -> Result<(), String> {
+    match std::fs::rename(temp, path) {
+        Ok(()) => Ok(()),
+        // Windows rename cannot replace an existing destination; fall back to
+        // remove-then-rename there. Unix errors never remove the destination.
+        Err(first)
+            if cfg!(windows)
+                && matches!(
+                    first.kind(),
+                    std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::PermissionDenied
+                )
+                && std::path::Path::new(temp).exists()
+                && std::path::Path::new(path).exists() =>
+        {
+            std::fs::remove_file(path)
+                .map_err(|e| format!("Cannot replace '{path}': {first}; remove failed: {e}"))?;
+            std::fs::rename(temp, path)
+                .map_err(|e| format!("Cannot rename '{temp}' to '{path}': {e}"))
+        }
+        Err(first) => Err(format!("Cannot rename '{temp}' to '{path}': {first}")),
+    }
+}
+
+struct TempCleanup {
+    path: String,
+    keep: bool,
+}
+
+impl TempCleanup {
+    fn new(path: String) -> Self {
+        Self { path, keep: false }
+    }
+
+    fn keep(&mut self) {
+        self.keep = true;
+    }
+}
+
+impl Drop for TempCleanup {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Decodes in streaming chunks while writing a temporary WAV next to the
+/// destination, then renames it into place only after finalizing.
+pub(crate) fn stream_convert(
+    input: &str,
+    output: &str,
+    subtype: writer::Subtype,
+    sample_rate: Option<u32>,
+    mono: bool,
+) -> Result<ConvertSummary, String> {
+    validate_wav_output(output)?;
+    if sample_rate == Some(0) {
+        return Err("sample_rate must be positive".to_string());
+    }
+
+    let mut source = audio::Stream::open(input)?;
+    let mut skip = source.delay_frames();
+    let mut chunk = source.next_chunk(&mut skip)?;
+
+    // Wait for the first packet before fixing the layout: containers like AAC
+    // in MP4 only reveal channels (and possibly the rate) when decoding.
+    let source_rate = source.sample_rate;
+    let source_channels = source.channels;
+    if source_channels == 0 {
+        return Err("Unknown channel layout".to_string());
+    }
+    let target_rate = sample_rate.unwrap_or(source_rate);
+    let target_channels = if mono && source_channels > 1 {
+        1
+    } else {
+        source_channels
+    };
+    let mut resampler = if target_rate != source_rate {
+        let resampler = audio::Resampler::new(source_rate, target_rate, target_channels as usize);
+        if !resampler.is_active() {
+            return Err(format!(
+                "Cannot resample from {source_rate} Hz to {target_rate} Hz"
+            ));
+        }
+        Some(resampler)
+    } else {
+        None
+    };
+
+    let temp = temp_wav_path(output);
+    let mut cleanup = TempCleanup::new(temp.clone());
+    let file =
+        std::fs::File::create(&temp).map_err(|error| format!("Cannot create '{temp}': {error}"))?;
+    let inner = std::io::BufWriter::with_capacity(64 * 1024, file);
+    let mut encoder = writer::WavStream::new(inner, target_channels, target_rate, subtype)
+        .map_err(|error| error.to_string())?;
+
+    while let Some(samples) = chunk.take() {
+        let folded = if mono && source_channels > 1 {
+            audio::convert_channels(&samples, source_channels, target_channels)
+        } else {
+            samples
+        };
+        let converted = match &mut resampler {
+            Some(resampler) => resampler.process(&folded),
+            None => folded,
+        };
+        encoder
+            .append(&converted)
+            .map_err(|error| error.to_string())?;
+        chunk = source.next_chunk(&mut skip)?;
+    }
+    if let Some(resampler) = &mut resampler {
+        let tail = resampler.flush();
+        encoder.append(&tail).map_err(|error| error.to_string())?;
+    }
+    drop(source);
+    encoder.finalize().map_err(|error| error.to_string())?;
+    let frames = encoder.frames();
+    drop(encoder);
+    let bytes = std::fs::metadata(&temp)
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+    replace_file(&temp, output)?;
+    cleanup.keep();
+    Ok(ConvertSummary {
+        sample_rate: target_rate,
+        channels: target_channels,
+        frames,
+        bytes,
+    })
+}
+
+/// Measures peak and RMS levels in one streaming pass, never holding the whole
+/// decoded file in memory.
+pub(crate) fn stream_levels(path: &str) -> Result<Levels, String> {
+    let mut source = audio::Stream::open(path)?;
+    let mut skip = source.delay_frames();
+    let mut peak = 0.0_f32;
+    let mut sum_squares = 0.0_f64;
+    let mut sample_count = 0_u64;
+    while let Some(chunk) = source.next_chunk(&mut skip)? {
+        for &sample in &chunk {
+            if !sample.is_finite() {
+                return Err("Audio samples must be finite (no NaN or infinity)".to_string());
+            }
+            peak = peak.max(sample.abs());
+            let value = sample as f64;
+            sum_squares += value * value;
+        }
+        sample_count += chunk.len() as u64;
+    }
+    let channels = source.channels;
+    let sample_rate = source.sample_rate;
+    if channels == 0 {
+        return Err("Unknown channel layout".to_string());
+    }
+    if sample_rate == 0 {
+        return Err("Unknown sample rate".to_string());
+    }
+    let frames = sample_count / channels as u64;
+    let rms = if sample_count == 0 {
+        0.0
+    } else {
+        (sum_squares / sample_count as f64).sqrt()
+    };
+    if !rms.is_finite() {
+        return Err("RMS is not representable in float64".to_string());
+    }
+    let peak = peak as f64;
+    Ok(Levels {
+        sample_rate,
+        channels,
+        frames,
+        duration_seconds: frames as f64 / sample_rate as f64,
+        peak,
+        rms,
+        peak_db: (peak > 0.0).then(|| 20.0 * peak.log10()),
+        rms_db: (rms > 0.0).then(|| 20.0 * rms.log10()),
+    })
+}
+
+fn format_db(db: Option<f64>) -> String {
+    match db {
+        Some(value) => format!("{value:.2} dB"),
+        None => "silent".to_string(),
+    }
+}
+
+fn levels_output(path: &str, levels: &Levels, json: bool) -> String {
+    if json {
+        serde_json::json!({
+            "file": path,
+            "sample_rate": levels.sample_rate,
+            "channels": levels.channels,
+            "frames": levels.frames,
+            "duration_seconds": levels.duration_seconds,
+            "peak": levels.peak,
+            "rms": levels.rms,
+            "peak_db": levels.peak_db,
+            "rms_db": levels.rms_db,
+        })
+        .to_string()
+    } else {
+        format!(
+            "file         {path}\n\
+             sample rate  {} Hz\n\
+             channels     {}\n\
+             frames       {}\n\
+             duration     {} ({:.3} s)\n\
+             peak         {:.6} ({})\n\
+             rms          {:.6} ({})",
+            levels.sample_rate,
+            levels.channels,
+            levels.frames,
+            clock(levels.duration_seconds as f32),
+            levels.duration_seconds,
+            levels.peak,
+            format_db(levels.peak_db),
+            levels.rms,
+            format_db(levels.rms_db),
+        )
+    }
+}
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Command {
@@ -67,10 +340,16 @@ pub(crate) enum Command {
         path: String,
         json: bool,
     },
+    Levels {
+        path: String,
+        json: bool,
+    },
     Convert {
         input: String,
         output: String,
         subtype: writer::Subtype,
+        sample_rate: Option<u32>,
+        mono: bool,
     },
     Edit {
         input: String,
@@ -114,6 +393,22 @@ pub(crate) fn parse(args: &[String]) -> Command {
                 json,
             }
         }
+        "levels" => {
+            let Some(path) = args.get(1).filter(|p| !p.starts_with("--")) else {
+                return Command::Fail("levels needs a file path".to_string());
+            };
+            let mut json = false;
+            for arg in &args[2..] {
+                match arg.as_str() {
+                    "--json" => json = true,
+                    other => return Command::Fail(format!("unknown option '{other}'")),
+                }
+            }
+            Command::Levels {
+                path: path.clone(),
+                json,
+            }
+        }
         "convert" => {
             let Some(input) = args.get(1).filter(|p| !p.starts_with("--")) else {
                 return Command::Fail("convert needs an input and an output path".to_string());
@@ -122,6 +417,8 @@ pub(crate) fn parse(args: &[String]) -> Command {
                 return Command::Fail("convert needs an input and an output path".to_string());
             };
             let mut subtype = writer::Subtype::Pcm16;
+            let mut sample_rate = None;
+            let mut mono = false;
             let mut index = 3;
             while index < args.len() {
                 match args[index].as_str() {
@@ -135,6 +432,24 @@ pub(crate) fn parse(args: &[String]) -> Command {
                         },
                         None => return Command::Fail("--subtype needs a value".to_string()),
                     },
+                    "--sample-rate" => match option_value(args, index, "--sample-rate") {
+                        Ok(raw) => match raw.parse::<u32>() {
+                            Ok(rate) if rate > 0 => {
+                                sample_rate = Some(rate);
+                                index += 2;
+                            }
+                            _ => {
+                                return Command::Fail(
+                                    "--sample-rate needs a positive integer".to_string(),
+                                )
+                            }
+                        },
+                        Err(message) => return Command::Fail(message),
+                    },
+                    "--mono" => {
+                        mono = true;
+                        index += 1;
+                    }
                     other => return Command::Fail(format!("unknown option '{other}'")),
                 }
             }
@@ -142,6 +457,8 @@ pub(crate) fn parse(args: &[String]) -> Command {
                 input: input.clone(),
                 output: output.clone(),
                 subtype,
+                sample_rate,
+                mono,
             }
         }
         "edit" => match parse_edit(args) {
@@ -316,7 +633,7 @@ fn run(py: Python<'_>, command: Command) -> i32 {
             println!("{DOCS}");
             0
         }
-        Command::Mcp => crate::mcp::run(),
+        Command::Mcp => py.detach(crate::mcp::run),
         Command::Devices => match crate::devices() {
             Ok(list) if list.is_empty() => {
                 eprintln!("No output devices found.");
@@ -363,26 +680,21 @@ fn run(py: Python<'_>, command: Command) -> i32 {
                 }
             }
         }
+        Command::Levels { path, json } => match py.detach(|| stream_levels(&path)) {
+            Ok(levels) => {
+                println!("{}", levels_output(&path, &levels, json));
+                0
+            }
+            Err(message) => fail(message),
+        },
         Command::Convert {
             input,
             output,
             subtype,
-        } => match py.detach(|| audio::decode(&input)) {
-            Ok(samples) => {
-                let write = py.detach(|| {
-                    writer::write(
-                        &output,
-                        &samples.samples,
-                        samples.channels,
-                        samples.sample_rate,
-                        subtype,
-                    )
-                });
-                match write {
-                    Ok(()) => 0,
-                    Err(err) => fail(err.to_string()),
-                }
-            }
+            sample_rate,
+            mono,
+        } => match py.detach(|| stream_convert(&input, &output, subtype, sample_rate, mono)) {
+            Ok(_) => 0,
             Err(message) => fail(message),
         },
         Command::Edit {
@@ -392,6 +704,9 @@ fn run(py: Python<'_>, command: Command) -> i32 {
             options,
             json,
         } => {
+            if let Err(message) = validate_wav_output(&output) {
+                return fail(message);
+            }
             let mut audio = match py.detach(|| audio::decode(&input)) {
                 Ok(audio) => audio,
                 Err(message) => return fail(message),
@@ -500,6 +815,18 @@ mod tests {
         list.iter().map(|s| s.to_string()).collect()
     }
 
+    fn fixture(name: &str) -> String {
+        format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
+    }
+
+    fn temp_dir(label: &str) -> std::path::PathBuf {
+        let directory =
+            std::env::temp_dir().join(format!("sound_rs_cli_{label}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+
     #[test]
     fn no_arguments_prints_help() {
         assert_eq!(parse(&args(&[])), Command::Help);
@@ -586,13 +913,15 @@ mod tests {
     }
 
     #[test]
-    fn convert_parses_subtype() {
+    fn convert_parses_subtype_rate_and_mono() {
         assert_eq!(
             parse(&args(&["convert", "a.flac", "b.wav"])),
             Command::Convert {
                 input: "a.flac".to_string(),
                 output: "b.wav".to_string(),
-                subtype: writer::Subtype::Pcm16
+                subtype: writer::Subtype::Pcm16,
+                sample_rate: None,
+                mono: false,
             }
         );
         assert_eq!(
@@ -606,20 +935,63 @@ mod tests {
             Command::Convert {
                 input: "a.flac".to_string(),
                 output: "b.wav".to_string(),
-                subtype: writer::Subtype::Float32
+                subtype: writer::Subtype::Float32,
+                sample_rate: None,
+                mono: false,
+            }
+        );
+        assert_eq!(
+            parse(&args(&[
+                "convert",
+                "a.flac",
+                "b.wav",
+                "--sample-rate",
+                "48000",
+                "--mono"
+            ])),
+            Command::Convert {
+                input: "a.flac".to_string(),
+                output: "b.wav".to_string(),
+                subtype: writer::Subtype::Pcm16,
+                sample_rate: Some(48_000),
+                mono: true,
             }
         );
     }
 
     #[test]
-    fn info_and_convert_reject_bad_arguments() {
+    fn levels_parses_optional_json() {
+        assert_eq!(
+            parse(&args(&["levels", "a.wav"])),
+            Command::Levels {
+                path: "a.wav".to_string(),
+                json: false,
+            }
+        );
+        assert_eq!(
+            parse(&args(&["levels", "a.wav", "--json"])),
+            Command::Levels {
+                path: "a.wav".to_string(),
+                json: true,
+            }
+        );
+    }
+
+    #[test]
+    fn info_levels_and_convert_reject_bad_arguments() {
         for bad in [
             args(&["info"]),
             args(&["info", "a.flac", "--json", "--nope"]),
+            args(&["levels"]),
+            args(&["levels", "a.wav", "--nope"]),
             args(&["convert"]),
             args(&["convert", "a.flac"]),
             args(&["convert", "a.flac", "b.wav", "--subtype"]),
             args(&["convert", "a.flac", "b.wav", "--subtype", "mp3"]),
+            args(&["convert", "a.flac", "b.wav", "--sample-rate", "0"]),
+            args(&["convert", "a.flac", "b.wav", "--sample-rate", "-1"]),
+            args(&["convert", "a.flac", "b.wav", "--sample-rate", "abc"]),
+            args(&["convert", "a.flac", "b.wav", "--sample-rate"]),
             args(&["convert", "a.flac", "b.wav", "--nope"]),
         ] {
             match parse(&bad) {
@@ -700,6 +1072,234 @@ mod tests {
                 other => panic!("{bad:?} parsed as {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn stream_convert_resamples_and_folds_channels() {
+        let directory = temp_dir("convert");
+        let output = directory.join("out.wav");
+        let summary = stream_convert(
+            &fixture("tone.wav"),
+            output.to_str().unwrap(),
+            writer::Subtype::Pcm16,
+            Some(22_050),
+            true,
+        )
+        .unwrap();
+        assert_eq!((summary.sample_rate, summary.channels), (22_050, 1));
+        let source = audio::decode(&fixture("tone.wav")).unwrap();
+        let source_frames = (source.samples.len() / source.channels as usize) as i64;
+        let expected = source_frames * 22_050 / 44_100;
+        assert!(
+            (summary.frames as i64 - expected).abs() <= 2,
+            "{} vs {expected}",
+            summary.frames
+        );
+        assert_eq!(summary.bytes, std::fs::metadata(&output).unwrap().len());
+        let decoded = audio::decode(output.to_str().unwrap()).unwrap();
+        assert_eq!((decoded.sample_rate, decoded.channels), (22_050, 1));
+        assert_eq!(decoded.samples.len() as u64, summary.frames);
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn stream_convert_mono_matches_full_decode() {
+        let directory = temp_dir("convert_mono");
+        let output = directory.join("mono.wav");
+        let summary = stream_convert(
+            &fixture("tone.wav"),
+            output.to_str().unwrap(),
+            writer::Subtype::Float32,
+            None,
+            true,
+        )
+        .unwrap();
+        let expected = audio::decode_with_options(
+            &fixture("tone.wav"),
+            audio::LoadOptions {
+                mono: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let decoded = audio::decode(output.to_str().unwrap()).unwrap();
+        assert_eq!((decoded.sample_rate, decoded.channels), (44_100, 1));
+        assert_eq!(decoded.samples, expected.samples);
+        assert_eq!(summary.frames, expected.samples.len() as u64);
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn stream_convert_aac_mp4_trims_to_playable_frames() {
+        let directory = temp_dir("convert_m4a");
+        let output = directory.join("out.wav");
+        let summary = stream_convert(
+            &fixture("tone.m4a"),
+            output.to_str().unwrap(),
+            writer::Subtype::Float32,
+            None,
+            false,
+        )
+        .unwrap();
+        let expected = audio::decode(&fixture("tone.m4a")).unwrap();
+        let decoded = audio::decode(output.to_str().unwrap()).unwrap();
+        assert_eq!(
+            (decoded.sample_rate, decoded.channels),
+            (expected.sample_rate, expected.channels)
+        );
+        assert_eq!(summary.frames, 11_025);
+        assert_eq!(
+            decoded.samples.len() as u64,
+            summary.frames * decoded.channels as u64
+        );
+        assert_eq!(decoded.samples, expected.samples[..decoded.samples.len()]);
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn stream_convert_writes_empty_and_silent_wavs() {
+        let directory = temp_dir("convert_empty");
+        let empty = directory.join("empty.wav");
+        writer::write(
+            empty.to_str().unwrap(),
+            &[],
+            2,
+            44_100,
+            writer::Subtype::Pcm16,
+        )
+        .unwrap();
+        let output = directory.join("out.wav");
+        let summary = stream_convert(
+            empty.to_str().unwrap(),
+            output.to_str().unwrap(),
+            writer::Subtype::Pcm16,
+            None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                summary.sample_rate,
+                summary.channels,
+                summary.frames,
+                summary.bytes
+            ),
+            (44_100, 2, 0, 44)
+        );
+        let bytes = std::fs::read(&output).unwrap();
+        assert_eq!(bytes.len(), 44);
+        assert_eq!(&bytes[..4], b"RIFF");
+        assert_eq!(&bytes[8..12], b"WAVE");
+
+        let levels = stream_levels(empty.to_str().unwrap()).unwrap();
+        assert_eq!(
+            (levels.sample_rate, levels.channels, levels.frames),
+            (44_100, 2, 0)
+        );
+        assert_eq!((levels.peak, levels.rms), (0.0, 0.0));
+        assert_eq!((levels.peak_db, levels.rms_db), (None, None));
+
+        let silent = directory.join("silent.wav");
+        writer::write(
+            silent.to_str().unwrap(),
+            &[0.0; 100],
+            1,
+            8_000,
+            writer::Subtype::Pcm16,
+        )
+        .unwrap();
+        let levels = stream_levels(silent.to_str().unwrap()).unwrap();
+        assert_eq!(levels.frames, 100);
+        assert_eq!((levels.peak, levels.rms), (0.0, 0.0));
+        assert_eq!((levels.peak_db, levels.rms_db), (None, None));
+        let json: serde_json::Value =
+            serde_json::from_str(&levels_output("silent.wav", &levels, true)).unwrap();
+        assert!(json["peak_db"].is_null());
+        assert!(json["rms_db"].is_null());
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn stream_convert_validates_before_opening_input() {
+        let directory = temp_dir("convert_invalid");
+        let missing = directory.join("missing.flac");
+        let error = stream_convert(
+            missing.to_str().unwrap(),
+            directory.join("out.mp3").to_str().unwrap(),
+            writer::Subtype::Pcm16,
+            None,
+            false,
+        )
+        .unwrap_err();
+        assert!(error.contains("Only .wav"), "{error}");
+
+        let output = directory.join("out.wav");
+        let error = stream_convert(
+            missing.to_str().unwrap(),
+            output.to_str().unwrap(),
+            writer::Subtype::Pcm16,
+            Some(0),
+            false,
+        )
+        .unwrap_err();
+        assert!(error.contains("sample_rate"), "{error}");
+        assert!(!output.exists());
+
+        let destination = directory.join("keep.wav");
+        std::fs::write(&destination, b"keep").unwrap();
+        let error = stream_convert(
+            missing.to_str().unwrap(),
+            destination.to_str().unwrap(),
+            writer::Subtype::Pcm16,
+            None,
+            false,
+        )
+        .unwrap_err();
+        assert!(error.contains("Cannot open"), "{error}");
+        assert_eq!(std::fs::read(&destination).unwrap(), b"keep");
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn levels_measure_and_render_json_and_human() {
+        let path = fixture("tone.wav");
+        let levels = stream_levels(&path).unwrap();
+        let decoded = audio::decode(&path).unwrap();
+        let expected_peak = edit::peak(&decoded.samples).unwrap();
+        let expected_rms = edit::rms(&decoded.samples).unwrap();
+        assert_eq!(levels.peak, expected_peak);
+        assert!((levels.rms - expected_rms).abs() < 1e-12);
+        let frames = (decoded.samples.len() / decoded.channels as usize) as u64;
+        assert_eq!(levels.frames, frames);
+        assert_eq!(
+            (levels.sample_rate, levels.channels),
+            (decoded.sample_rate, decoded.channels)
+        );
+        assert!((levels.duration_seconds - frames as f64 / 44_100.0).abs() < 1e-12);
+        let peak_db = levels.peak_db.unwrap();
+        let rms_db = levels.rms_db.unwrap();
+        assert!((peak_db - 20.0 * levels.peak.log10()).abs() < 1e-12);
+        assert!((rms_db - 20.0 * levels.rms.log10()).abs() < 1e-12);
+
+        let json: serde_json::Value =
+            serde_json::from_str(&levels_output(&path, &levels, true)).unwrap();
+        assert_eq!(json["file"].as_str().unwrap(), path);
+        assert_eq!(json["sample_rate"].as_u64().unwrap(), 44_100);
+        assert_eq!(json["channels"].as_u64().unwrap(), 2);
+        assert_eq!(json["frames"].as_u64().unwrap(), frames);
+        assert!(
+            (json["duration_seconds"].as_f64().unwrap() - levels.duration_seconds).abs() < 1e-12
+        );
+        assert!((json["peak"].as_f64().unwrap() - levels.peak).abs() < 1e-12);
+        assert!((json["rms"].as_f64().unwrap() - levels.rms).abs() < 1e-12);
+        assert!((json["peak_db"].as_f64().unwrap() - peak_db).abs() < 1e-12);
+        assert!((json["rms_db"].as_f64().unwrap() - rms_db).abs() < 1e-12);
+
+        let human = levels_output(&path, &levels, false);
+        assert!(human.contains("sample rate  44100 Hz"), "{human}");
+        assert!(human.contains(&format!("frames       {frames}")), "{human}");
+        assert!(human.contains("peak"), "{human}");
+        assert!(human.contains("rms"), "{human}");
     }
 
     #[test]

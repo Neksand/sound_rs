@@ -1,6 +1,7 @@
 """CLI regression: JSON info and WAV conversion through the console entry point."""
 
 import json
+import math
 import pathlib
 import subprocess
 import sys
@@ -54,6 +55,55 @@ class CliTests(unittest.TestCase):
             audio, rate = sound_rs.load(output)
             self.assertEqual((rate, audio.shape[1]), (44100, 2))
             self.assertGreater(len(audio), 0)
+
+    def test_convert_resamples_and_folds_to_mono(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = pathlib.Path(directory) / "mono.wav"
+            result = run_cli(
+                "convert",
+                FIXTURES / "tone.wav",
+                output,
+                "--sample-rate",
+                "22050",
+                "--mono",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            audio, rate = sound_rs.load(output)
+            self.assertEqual((rate, audio.shape[1]), (22050, 1))
+            self.assertAlmostEqual(len(audio) / rate, 0.25, places=2)
+
+    def test_levels_json_and_human_output(self):
+        result = run_cli("levels", FIXTURES / "tone.wav", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertEqual(
+            set(data),
+            {
+                "file",
+                "sample_rate",
+                "channels",
+                "frames",
+                "duration_seconds",
+                "peak",
+                "rms",
+                "peak_db",
+                "rms_db",
+            },
+        )
+        self.assertEqual((data["sample_rate"], data["channels"]), (44100, 2))
+        self.assertEqual(data["frames"], 11025)
+        self.assertAlmostEqual(data["duration_seconds"], 0.25, places=6)
+        self.assertGreater(data["peak"], 0)
+        self.assertGreater(data["rms"], 0)
+        self.assertAlmostEqual(data["peak_db"], 20 * math.log10(data["peak"]), places=9)
+        self.assertAlmostEqual(data["rms_db"], 20 * math.log10(data["rms"]), places=9)
+
+        human = run_cli("levels", FIXTURES / "tone.wav")
+        self.assertEqual(human.returncode, 0, human.stderr)
+        self.assertIn("sample rate  44100 Hz", human.stdout)
+        self.assertIn("frames       11025", human.stdout)
+        self.assertIn("peak", human.stdout)
+        self.assertIn("rms", human.stdout)
 
     def test_edit_writes_trimmed_faded_normalized_wav(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -119,6 +169,27 @@ class CliTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 2)
         self.assertIn("Unknown subtype", result.stderr)
+
+        result = run_cli(
+            "convert", FIXTURES / "tone.wav", "out.wav", "--sample-rate", "0"
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--sample-rate", result.stderr)
+
+        result = run_cli("levels")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("levels needs", result.stderr)
+
+    def test_bad_destination_extension_is_rejected_before_decoding(self):
+        with tempfile.TemporaryDirectory() as directory:
+            missing = pathlib.Path(directory) / "missing.flac"
+            output = pathlib.Path(directory) / "out.mp3"
+            for command in ("convert", "edit"):
+                result = run_cli(command, missing, output)
+                self.assertEqual(result.returncode, 1, (command, result.stderr))
+                self.assertIn("Only .wav", result.stderr)
+                self.assertNotIn("Cannot open", result.stderr)
+                self.assertFalse(output.exists())
 
 
 if __name__ == "__main__":
