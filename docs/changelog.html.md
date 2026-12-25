@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.7
+
+- **Decoder hardening & speed:** filter packets by selected audio `track_id` (fixes containers with video/cover/extra tracks), reject mid-stream rate/channel changes and invalid zero-rate/zero-channel headers in `probe()`/`get_audio_info()`, enforce an explicit decoded sample cap with `try_reserve`, preallocate directly from source-size bounds, decode directly into the output buffer via `copy_to_slice_interleaved` (eliminating intermediate packet copies), skip redundant MP4 priming opens on non-MP4 formats, and reuse scratch buffers in `Resampler` with SIMD stereo/mono fast paths in `convert_channels`.
+
+- **Decoder & load_bytes parity:** release the GIL in `Decoder` (`new`/`read`/`__next__`/`seek`), add `Decoder.seek(seconds)` and `Decoder.position`, and support `sample_rate`, `mono`, `offset` and `duration` in `load_bytes()`.
+
+- **Zero-copy NumPy, SIMD editing & streaming WAV writes:** zero-copy `peak()`/`rms()`, `O(output)` `trim()`, single-pass `join()`, L1-chunked `gain`/`normalize`, 4-lane `max_abs`, checked strided allocations, reusable encode buffers in `WavStream`, specialized PCM16/PCM24/float32 batch encoders, and streaming low-memory `write()`.
+
+- **Player lifecycle & GIL:** validate `Resampler::is_active()` in file playback (classifying failures as `unsupported`), batch `rtrb` ring reads/writes, fix underrun `latency_ms` overwrite, and release the GIL in `play_file`/`play_array`/`feed`/`end_feed`/`stop`.
+
+- **Temp-file security, streaming CLI & MCP:** symlink-safe exclusive `create_new(true)` temp WAV creation with drop-guard cleanup in `Recorder.record_to(streaming=True)` and `soundrs convert`; bounded-memory streaming `convert` with `--sample-rate`/`--mono`; streaming `soundrs levels` and MCP `audio_levels`; strict MCP schema/type validation; updated yanked lockfile crates for a warning-free `cargo audit`.
+
 ## 0.9.6
 
 - Corrected the `mcp-name` ownership marker in the README to `io.github.Neksand/soundrs` (the GitHub namespace is case-sensitive) so the MCP server can be listed in the official MCP Registry. No code changes.

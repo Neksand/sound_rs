@@ -4,7 +4,7 @@
 > Opus/WebM without ffmpeg, with bounded playback streaming and a typed API. Python 3.10+, wheels for Linux
 > x86_64/aarch64 (glibc), Linux x86_64 (musl), Windows amd64, macOS arm64/Intel.
 
-Version 0.9.6. Install with `pip install sound_rs`. Every decoder is compiled into
+Version 0.9.7. Install with `pip install sound_rs`. Every decoder is compiled into
 the wheel; there is no ffmpeg, PortAudio or libsndfile dependency. Covers one-shot and
 persistent streaming playback with seek, NumPy decode/resample, microphone recording,
 WAV writing, metadata probing, the `soundrs` CLI and an MCP server.

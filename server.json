@@ -7,12 +7,12 @@
     "url": "https://github.com/Neksand/sound_rs",
     "source": "github"
   },
-  "version": "0.9.6",
+  "version": "0.9.7",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "sound_rs",
-      "version": "0.9.6",
+      "version": "0.9.7",
       "runtimeHint": "uvx",
       "packageArguments": [
         {

@@ -1484,6 +1484,41 @@ page(
     """
 <p class="kicker">12 · Reference</p>
 <h1>Changelog</h1>
+<h2 id="v097">0.9.7</h2>
+<p class="kicker">Reliability, security and performance pass</p>
+<ul>
+  <li><strong>Decoder hardening &amp; speed:</strong> filter packets by selected audio
+      <code>track_id</code> (fixes containers with video/cover/extra tracks), reject
+      mid-stream rate/channel changes and invalid zero-rate/zero-channel headers in
+      <code>probe()</code>/<code>get_audio_info()</code>, enforce an explicit decoded sample
+      cap with <code>try_reserve</code>, preallocate directly from source-size bounds, decode
+      directly into the output buffer via <code>copy_to_slice_interleaved</code> (eliminating
+      intermediate packet copies), skip redundant MP4 priming opens on non-MP4 formats, and
+      reuse scratch buffers in <code>Resampler</code> with SIMD stereo/mono fast paths in
+      <code>convert_channels</code>.</li>
+  <li><strong>Decoder &amp; load_bytes parity:</strong> release the GIL in
+      <code>Decoder</code> (<code>new</code>/<code>read</code>/<code>__next__</code>/<code>seek</code>),
+      add <code>Decoder.seek(seconds)</code> and <code>Decoder.position</code>, and support
+      <code>sample_rate</code>, <code>mono</code>, <code>offset</code> and <code>duration</code>
+      in <code>load_bytes()</code>.</li>
+  <li><strong>Zero-copy NumPy, SIMD editing &amp; streaming WAV writes:</strong> zero-copy
+      <code>peak()</code>/<code>rms()</code>, <code>O(output)</code> <code>trim()</code>,
+      single-pass <code>join()</code>, L1-chunked <code>gain</code>/<code>normalize</code>,
+      4-lane <code>max_abs</code>, checked strided allocations, reusable encode buffers in
+      <code>WavStream</code>, specialized PCM16/PCM24/float32 batch encoders, and streaming
+      low-memory <code>write()</code>.</li>
+  <li><strong>Player lifecycle &amp; GIL:</strong> validate <code>Resampler::is_active()</code>
+      in file playback (classifying failures as <code>unsupported</code>), batch
+      <code>rtrb</code> ring reads/writes, fix underrun <code>latency_ms</code> overwrite,
+      and release the GIL in <code>play_file</code>/<code>play_array</code>/<code>feed</code>/<code>end_feed</code>/<code>stop</code>.</li>
+  <li><strong>Temp-file security, streaming CLI &amp; MCP:</strong> symlink-safe exclusive
+      <code>create_new(true)</code> temp WAV creation with drop-guard cleanup in
+      <code>Recorder.record_to(streaming=True)</code> and <code>soundrs convert</code>;
+      bounded-memory streaming <code>convert</code> with <code>--sample-rate</code>/<code>--mono</code>;
+      streaming <code>soundrs levels</code> and MCP <code>audio_levels</code>; strict MCP
+      schema/type validation; updated yanked lockfile crates for a warning-free
+      <code>cargo audit</code>.</li>
+</ul>
 <h2 id="v096">0.9.6</h2>
 <p class="kicker">MCP registry namespace fix</p>
 <ul>

@@ -185,7 +185,10 @@ pub(crate) fn gain_in_place(samples: &mut [f32], db: f64) -> Result<(), String> 
     if !factor.is_finite() {
         return Err(format!("Gain of {db} dB is too large"));
     }
-    for (chunk_index, chunk) in samples.chunks_mut(64).enumerate() {
+    // Scaling finite float32 samples by a factor <= 1.0 can never overflow.
+    let may_overflow = factor > 1.0;
+    let (chunks, remainder) = samples.as_chunks_mut::<64>();
+    for (chunk_index, chunk) in chunks.iter_mut().enumerate() {
         if !chunk.iter().all(|sample| sample.is_finite()) {
             let base = chunk_index * 64;
             for (offset, &sample) in chunk.iter().enumerate() {
@@ -197,9 +200,23 @@ pub(crate) fn gain_in_place(samples: &mut [f32], db: f64) -> Result<(), String> 
         for sample in chunk.iter_mut() {
             *sample = (*sample as f64 * factor) as f32;
         }
-        if !chunk.iter().all(|sample| sample.is_finite()) {
+        if may_overflow && !chunk.iter().all(|sample| sample.is_finite()) {
             return Err(format!("Gain of {db} dB overflows float32 samples"));
         }
+    }
+    if !remainder.iter().all(|sample| sample.is_finite()) {
+        let base = chunks.len() * 64;
+        for (offset, &sample) in remainder.iter().enumerate() {
+            if !sample.is_finite() {
+                return Err(non_finite_error(base + offset, sample));
+            }
+        }
+    }
+    for sample in remainder.iter_mut() {
+        *sample = (*sample as f64 * factor) as f32;
+    }
+    if may_overflow && !remainder.iter().all(|sample| sample.is_finite()) {
+        return Err(format!("Gain of {db} dB overflows float32 samples"));
     }
     Ok(())
 }
@@ -288,7 +305,8 @@ pub(crate) fn normalize_in_place(samples: &mut [f32], target_peak: f64) -> Resul
     }
     // Pass 1: validate finiteness and find the peak while each chunk is hot in L1.
     let mut peak = 0.0_f32;
-    for (chunk_index, chunk) in samples.chunks(64).enumerate() {
+    let (chunks, remainder) = samples.as_chunks::<64>();
+    for (chunk_index, chunk) in chunks.iter().enumerate() {
         if !chunk.iter().all(|sample| sample.is_finite()) {
             let base = chunk_index * 64;
             for (offset, &sample) in chunk.iter().enumerate() {
@@ -299,20 +317,28 @@ pub(crate) fn normalize_in_place(samples: &mut [f32], target_peak: f64) -> Resul
         }
         peak = peak.max(max_abs(chunk));
     }
+    if !remainder.iter().all(|sample| sample.is_finite()) {
+        let base = chunks.len() * 64;
+        for (offset, &sample) in remainder.iter().enumerate() {
+            if !sample.is_finite() {
+                return Err(non_finite_error(base + offset, sample));
+            }
+        }
+    }
+    peak = peak.max(max_abs(remainder));
     if peak == 0.0 {
         return Ok(());
     }
     let factor = target as f64 / peak as f64;
-    // Pass 2: scale and check overflow per chunk in L1.
-    for chunk in samples.chunks_mut(64) {
-        for sample in chunk.iter_mut() {
-            *sample = (*sample as f64 * factor) as f32;
-        }
-        if !chunk.iter().all(|sample| sample.is_finite()) {
-            return Err(format!(
-                "target_peak {target_peak} is too large for float32 output"
-            ));
-        }
+    // Since every |sample| <= peak, checking the scaled peak once guarantees no
+    // sample can overflow float32 during Pass 2.
+    if !((peak as f64 * factor) as f32).is_finite() {
+        return Err(format!(
+            "target_peak {target_peak} is too large for float32 output"
+        ));
+    }
+    for sample in samples.iter_mut() {
+        *sample = (*sample as f64 * factor) as f32;
     }
     Ok(())
 }
