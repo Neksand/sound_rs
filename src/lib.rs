@@ -78,7 +78,18 @@ pub(crate) fn wav_subtype(path: &str, subtype: &str) -> PyResult<writer::Subtype
     writer::Subtype::parse(Some(subtype)).map_err(|message| error_with("usage", message))
 }
 
-#[cfg(feature = "numpy")]
+/// Validates a one-shot write destination (WAV, FLAC or AIFF/AIFF-C) and subtype.
+pub(crate) fn output_subtype(
+    path: &str,
+    subtype: &str,
+) -> PyResult<(writer::OutputFormat, writer::Subtype)> {
+    let format =
+        writer::OutputFormat::from_path(path).map_err(|message| error_with("usage", message))?;
+    let subtype =
+        writer::Subtype::parse(Some(subtype)).map_err(|message| error_with("usage", message))?;
+    Ok((format, subtype))
+}
+
 fn array_channels(channels: usize) -> PyResult<u16> {
     u16::try_from(channels)
         .ok()
@@ -185,7 +196,7 @@ pub(crate) fn write_array(
     sample_rate: u32,
     subtype: &str,
 ) -> PyResult<()> {
-    let format = wav_subtype(path, subtype)?;
+    let (_, format) = output_subtype(path, subtype)?;
     let (samples, channels) = numpy_frames(audio)?;
     audio
         .py()
@@ -193,8 +204,10 @@ pub(crate) fn write_array(
         .map_err(|err| error_with(err.code(), err.to_string()))
 }
 
-/// Write audio to a WAV file. `audio` is `(frames,)` or `(frames, channels)`,
-/// the same layout `load` returns; `subtype` is `pcm16`, `pcm24` or `float32`.
+/// Write audio to a WAV, FLAC or AIFF/AIFF-C file selected by `file_path`'s
+/// extension. `audio` is `(frames,)` or `(frames, channels)`, the same layout
+/// `load` returns; `subtype` is `pcm16`, `pcm24` or `float32` (FLAC accepts
+/// integer subtypes only).
 #[pyfunction]
 #[pyo3(signature = (file_path, audio, sample_rate, subtype="pcm16"))]
 fn write(
@@ -207,21 +220,24 @@ fn write(
     write_array(&file_path, &audio, sample_rate, subtype)
 }
 
-/// Encode audio to the bytes of a WAV file. Same layout and subtypes as `write`,
-/// but nothing touches the filesystem.
+/// Encode audio to bytes in memory. Same layout and subtypes as `write`;
+/// `format` is `wav` (default), `flac` or `aiff`. Nothing touches the filesystem.
 #[pyfunction]
-#[pyo3(signature = (audio, sample_rate, subtype="pcm16"))]
+#[pyo3(signature = (audio, sample_rate, subtype="pcm16", format="wav"))]
 fn write_bytes<'py>(
     py: Python<'py>,
     audio: Bound<'_, PyAny>,
     sample_rate: u32,
     subtype: &str,
+    format: &str,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    let format =
+    let format = writer::OutputFormat::parse(Some(format))
+        .map_err(|message| error_with("usage", message))?;
+    let subtype =
         writer::Subtype::parse(Some(subtype)).map_err(|message| error_with("usage", message))?;
     let (samples, channels) = numpy_frames(&audio)?;
     let bytes = py
-        .detach(|| writer::wav_bytes(&samples, channels, sample_rate, format))
+        .detach(|| writer::encode_bytes(&samples, channels, sample_rate, subtype, format))
         .map_err(|message| {
             let code = if message.starts_with("Cannot allocate") {
                 "unsupported"
@@ -360,7 +376,10 @@ impl Drop for WavWriter {
 }
 
 fn edit_error(message: String) -> PyErr {
-    let code = if message.starts_with("Cannot allocate") {
+    let code = if message.starts_with("Cannot allocate")
+        || message.starts_with("Cannot create resampler")
+        || message.starts_with("Cannot resample")
+    {
         "unsupported"
     } else {
         "usage"
@@ -398,6 +417,27 @@ pub(crate) fn into_edit_array<'py>(
             .map_err(|e| error(e.to_string()))?;
         Ok(shaped.into_any())
     }
+}
+
+/// Runs a same-channel-count operation with the GIL released and keeps the
+/// input's dimensionality in the returned array.
+fn edit_audio<'py, F>(
+    py: Python<'py>,
+    audio: &Bound<'_, PyAny>,
+    operation: F,
+) -> PyResult<Bound<'py, PyAny>>
+where
+    F: FnOnce(&[f32], usize) -> Result<Vec<f32>, String> + Send,
+{
+    let FramesInput {
+        samples,
+        channels,
+        one_dimensional,
+    } = numpy_frames_info(audio)?;
+    let out = py
+        .detach(move || operation(&samples, channels as usize))
+        .map_err(edit_error)?;
+    into_edit_array(py, out, channels, one_dimensional)
 }
 
 #[cfg(feature = "numpy")]
@@ -719,6 +759,989 @@ fn rms(py: Python<'_>, audio: Bound<'_, PyAny>) -> PyResult<f64> {
             "NumPy support not enabled. Build with the 'numpy' feature.".to_string(),
         ))
     }
+}
+
+fn non_negative_usize(value: i64, name: &str) -> PyResult<usize> {
+    usize::try_from(value).map_err(|_| error_with("usage", format!("{name} must be non-negative")))
+}
+
+/// Mix one or more clips into a single array. `gains_db` defaults to 0 dB per
+/// clip; mono tracks are upmixed to the widest track. The result is 1D only
+/// when every input is 1D.
+#[pyfunction]
+#[pyo3(signature = (arrays, gains_db=None, normalize=false))]
+fn mix<'py>(
+    py: Python<'py>,
+    arrays: &Bound<'py, PyAny>,
+    gains_db: Option<Vec<f64>>,
+    normalize: bool,
+) -> PyResult<Bound<'py, PyAny>> {
+    #[cfg(feature = "numpy")]
+    {
+        use numpy::PyUntypedArray;
+        if arrays.is_instance_of::<PyUntypedArray>() {
+            return Err(edit_error(
+                "mix expects a sequence of arrays, not a single array".to_string(),
+            ));
+        }
+    }
+    let arrays: Vec<Bound<'py, PyAny>> = arrays.extract().map_err(|_| {
+        pyo3::exceptions::PyTypeError::new_err("mix expects a sequence of 1D or 2D float32 arrays")
+    })?;
+    let gains = match gains_db {
+        Some(gains) => {
+            if gains.len() != arrays.len() {
+                return Err(error_with(
+                    "usage",
+                    format!(
+                        "gains_db length ({}) must match arrays length ({})",
+                        gains.len(),
+                        arrays.len()
+                    ),
+                ));
+            }
+            gains
+        }
+        None => vec![0.0; arrays.len()],
+    };
+    let mut parts: Vec<(Vec<f32>, usize, bool)> = Vec::with_capacity(arrays.len());
+    for array in &arrays {
+        let input = numpy_frames_info(array)?;
+        parts.push((
+            input.samples,
+            input.channels as usize,
+            input.one_dimensional,
+        ));
+    }
+    let all_one_dimensional = parts.iter().all(|(_, _, one_dim)| *one_dim);
+    let tracks: Vec<(&[f32], usize, f64)> = parts
+        .iter()
+        .zip(&gains)
+        .map(|((samples, channels, _), &gain)| (samples.as_slice(), *channels, gain))
+        .collect();
+    let (out, out_channels) = py
+        .detach(move || edit::mix(&tracks, normalize))
+        .map_err(edit_error)?;
+    let one_dimensional = all_one_dimensional && out_channels == 1;
+    into_edit_array(py, out, array_channels(out_channels)?, one_dimensional)
+}
+
+/// Place `overlay` on top of `base` starting at frame `offset`, scaling it by
+/// `gain_db`. The result is 1D only when both inputs are 1D.
+#[pyfunction]
+#[pyo3(signature = (base, overlay, offset=0, gain_db=0.0))]
+fn overlay<'py>(
+    py: Python<'py>,
+    base: Bound<'_, PyAny>,
+    overlay: Bound<'_, PyAny>,
+    offset: i64,
+    gain_db: f64,
+) -> PyResult<Bound<'py, PyAny>> {
+    let offset = non_negative_usize(offset, "offset")?;
+    let FramesInput {
+        samples: base_samples,
+        channels: base_channels,
+        one_dimensional: base_one_dimensional,
+    } = numpy_frames_info(&base)?;
+    let FramesInput {
+        samples: over_samples,
+        channels: over_channels,
+        one_dimensional: over_one_dimensional,
+    } = numpy_frames_info(&overlay)?;
+    let base_ch = base_channels as usize;
+    let over_ch = over_channels as usize;
+    let (out, out_channels) = py
+        .detach(move || {
+            edit::overlay(
+                &base_samples,
+                base_ch,
+                &over_samples,
+                over_ch,
+                offset,
+                gain_db,
+            )
+        })
+        .map_err(edit_error)?;
+    let one_dimensional = base_one_dimensional && over_one_dimensional && out_channels == 1;
+    into_edit_array(py, out, array_channels(out_channels)?, one_dimensional)
+}
+
+/// Join `a` and `b` with a `frames`-frame crossfade overlap.
+#[pyfunction]
+#[pyo3(signature = (a, b, frames, curve="equal_power"))]
+fn crossfade<'py>(
+    py: Python<'py>,
+    a: Bound<'_, PyAny>,
+    b: Bound<'_, PyAny>,
+    frames: i64,
+    curve: &str,
+) -> PyResult<Bound<'py, PyAny>> {
+    let fade_frames = non_negative_usize(frames, "frames")?;
+    let curve = match curve {
+        "equal_power" => edit::CrossfadeCurve::EqualPower,
+        "linear" => edit::CrossfadeCurve::Linear,
+        other => {
+            return Err(error_with(
+                "usage",
+                format!("Unknown crossfade curve '{other}'. Use equal_power or linear"),
+            ))
+        }
+    };
+    let FramesInput {
+        samples: a_samples,
+        channels: a_channels,
+        one_dimensional: a_one_dimensional,
+    } = numpy_frames_info(&a)?;
+    let FramesInput {
+        samples: b_samples,
+        channels: b_channels,
+        one_dimensional: b_one_dimensional,
+    } = numpy_frames_info(&b)?;
+    if a_channels != b_channels {
+        return Err(error_with(
+            "usage",
+            format!(
+                "crossfade requires matching channel counts (got {a_channels} and {b_channels})"
+            ),
+        ));
+    }
+    let channels = a_channels as usize;
+    let out = py
+        .detach(move || edit::crossfade(&a_samples, &b_samples, channels, fade_frames, curve))
+        .map_err(edit_error)?;
+    let one_dimensional = a_one_dimensional && b_one_dimensional && channels == 1;
+    into_edit_array(py, out, a_channels, one_dimensional)
+}
+
+/// Reverse frame order, keeping each frame's channel order intact.
+#[pyfunction]
+fn reverse<'py>(py: Python<'py>, audio: Bound<'_, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    edit_audio(py, &audio, edit::reverse)
+}
+
+/// Fold all channels to mono. 1D input returns 1D; 2D input returns `(frames, 1)`.
+#[pyfunction]
+fn to_mono<'py>(py: Python<'py>, audio: Bound<'_, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    let FramesInput {
+        samples,
+        channels,
+        one_dimensional,
+    } = numpy_frames_info(&audio)?;
+    let out = py
+        .detach(move || edit::to_mono(&samples, channels as usize))
+        .map_err(edit_error)?;
+    into_edit_array(py, out, 1, one_dimensional)
+}
+
+/// Convert mono to stereo or copy stereo; always returns `(frames, 2)`.
+#[pyfunction]
+fn to_stereo<'py>(py: Python<'py>, audio: Bound<'_, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    let FramesInput {
+        samples, channels, ..
+    } = numpy_frames_info(&audio)?;
+    let out = py
+        .detach(move || edit::to_stereo(&samples, channels as usize))
+        .map_err(edit_error)?;
+    into_edit_array(py, out, 2, false)
+}
+
+/// Constant-power pan from mono or stereo to stereo `(frames, 2)`.
+#[pyfunction]
+fn pan<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    position: f64,
+) -> PyResult<Bound<'py, PyAny>> {
+    let FramesInput {
+        samples, channels, ..
+    } = numpy_frames_info(&audio)?;
+    let out = py
+        .detach(move || edit::pan(&samples, channels as usize, position))
+        .map_err(edit_error)?;
+    into_edit_array(py, out, 2, false)
+}
+
+/// Resample audio from `sample_rate` to `target_rate`, keeping dimensionality.
+#[pyfunction]
+fn resample<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    sample_rate: u32,
+    target_rate: u32,
+) -> PyResult<Bound<'py, PyAny>> {
+    edit_audio(py, &audio, move |samples, channels| {
+        edit::resample(samples, channels, sample_rate, target_rate)
+    })
+}
+
+/// Change playback speed tape-style (pitch follows), keeping dimensionality.
+#[pyfunction]
+fn change_speed<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    speed: f64,
+) -> PyResult<Bound<'py, PyAny>> {
+    edit_audio(py, &audio, move |samples, channels| {
+        edit::change_speed(samples, channels, speed)
+    })
+}
+
+/// Find silent frame spans as `(start, end)` half-open frame ranges.
+#[pyfunction]
+#[pyo3(signature = (audio, sample_rate, threshold_db=-40.0, min_silence=0.3))]
+fn detect_silence(
+    py: Python<'_>,
+    audio: Bound<'_, PyAny>,
+    sample_rate: u32,
+    threshold_db: f64,
+    min_silence: f64,
+) -> PyResult<Vec<(usize, usize)>> {
+    let FramesInput {
+        samples, channels, ..
+    } = numpy_frames_info(&audio)?;
+    py.detach(move || {
+        edit::detect_silence(
+            &samples,
+            channels as usize,
+            sample_rate,
+            threshold_db,
+            min_silence,
+        )
+    })
+    .map_err(edit_error)
+}
+
+/// Remove leading and trailing silence, keeping `pad_frames` of context.
+#[pyfunction]
+#[pyo3(signature = (audio, sample_rate, threshold_db=-40.0, pad_frames=0))]
+fn trim_silence<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    sample_rate: u32,
+    threshold_db: f64,
+    pad_frames: i64,
+) -> PyResult<Bound<'py, PyAny>> {
+    let pad_frames = non_negative_usize(pad_frames, "pad_frames")?;
+    let FramesInput {
+        samples,
+        channels,
+        one_dimensional,
+    } = numpy_frames_info(&audio)?;
+    let out = py
+        .detach(move || {
+            edit::trim_silence(
+                &samples,
+                channels as usize,
+                sample_rate,
+                threshold_db,
+                pad_frames,
+            )
+        })
+        .map_err(edit_error)?;
+    into_edit_array(py, out, channels, one_dimensional)
+}
+
+/// Split audio on silent gaps, keeping up to `keep_silence` seconds of context
+/// around each non-silent chunk.
+#[pyfunction]
+#[pyo3(signature = (audio, sample_rate, threshold_db=-40.0, min_silence=0.3, keep_silence=0.1))]
+fn split_on_silence<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    sample_rate: u32,
+    threshold_db: f64,
+    min_silence: f64,
+    keep_silence: f64,
+) -> PyResult<Vec<Bound<'py, PyAny>>> {
+    let FramesInput {
+        samples,
+        channels,
+        one_dimensional,
+    } = numpy_frames_info(&audio)?;
+    let chunks = py
+        .detach(move || {
+            edit::split_on_silence(
+                &samples,
+                channels as usize,
+                sample_rate,
+                threshold_db,
+                min_silence,
+                keep_silence,
+            )
+        })
+        .map_err(edit_error)?;
+    chunks
+        .into_iter()
+        .map(|chunk| into_edit_array(py, chunk, channels, one_dimensional))
+        .collect()
+}
+
+/// Integrated loudness in LUFS per ITU-R BS.1770-4.
+#[pyfunction]
+fn lufs(py: Python<'_>, audio: Bound<'_, PyAny>, sample_rate: u32) -> PyResult<f64> {
+    let FramesInput {
+        samples, channels, ..
+    } = numpy_frames_info(&audio)?;
+    py.detach(move || dsp::lufs(&samples, channels as usize, sample_rate))
+        .map_err(edit_error)
+}
+
+/// Scale audio so its integrated loudness equals `target_lufs`, preserving shape.
+#[pyfunction]
+#[pyo3(signature = (audio, sample_rate, target_lufs=-14.0))]
+fn normalize_lufs<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    sample_rate: u32,
+    target_lufs: f64,
+) -> PyResult<Bound<'py, PyAny>> {
+    edit_audio(py, &audio, move |samples, channels| {
+        dsp::normalize_lufs(samples, channels, sample_rate, target_lufs)
+    })
+}
+
+/// Apply a low-pass biquad filter, preserving dimensionality.
+#[pyfunction]
+#[pyo3(signature = (audio, sample_rate, cutoff_hz, q=std::f64::consts::FRAC_1_SQRT_2))]
+fn lowpass<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    sample_rate: u32,
+    cutoff_hz: f64,
+    q: f64,
+) -> PyResult<Bound<'py, PyAny>> {
+    edit_audio(py, &audio, move |samples, channels| {
+        dsp::lowpass(samples, channels, sample_rate, cutoff_hz, q)
+    })
+}
+
+/// Apply a high-pass biquad filter, preserving dimensionality.
+#[pyfunction]
+#[pyo3(signature = (audio, sample_rate, cutoff_hz, q=std::f64::consts::FRAC_1_SQRT_2))]
+fn highpass<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    sample_rate: u32,
+    cutoff_hz: f64,
+    q: f64,
+) -> PyResult<Bound<'py, PyAny>> {
+    edit_audio(py, &audio, move |samples, channels| {
+        dsp::highpass(samples, channels, sample_rate, cutoff_hz, q)
+    })
+}
+
+/// Apply a band-pass biquad filter centered at `center_hz`.
+#[pyfunction]
+#[pyo3(signature = (audio, sample_rate, center_hz, q=std::f64::consts::FRAC_1_SQRT_2))]
+fn bandpass<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    sample_rate: u32,
+    center_hz: f64,
+    q: f64,
+) -> PyResult<Bound<'py, PyAny>> {
+    edit_audio(py, &audio, move |samples, channels| {
+        dsp::bandpass(samples, channels, sample_rate, center_hz, q)
+    })
+}
+
+/// Apply a notch biquad filter centered at `center_hz`.
+#[pyfunction]
+#[pyo3(signature = (audio, sample_rate, center_hz, q=10.0))]
+fn notch<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    sample_rate: u32,
+    center_hz: f64,
+    q: f64,
+) -> PyResult<Bound<'py, PyAny>> {
+    edit_audio(py, &audio, move |samples, channels| {
+        dsp::notch(samples, channels, sample_rate, center_hz, q)
+    })
+}
+
+/// Apply a peaking EQ band.
+#[pyfunction]
+#[pyo3(signature = (audio, sample_rate, freq_hz, gain_db, q=1.0))]
+fn eq_band<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    sample_rate: u32,
+    freq_hz: f64,
+    gain_db: f64,
+    q: f64,
+) -> PyResult<Bound<'py, PyAny>> {
+    edit_audio(py, &audio, move |samples, channels| {
+        dsp::eq_band(samples, channels, sample_rate, freq_hz, gain_db, q)
+    })
+}
+
+/// Apply a low-shelf EQ filter.
+#[pyfunction]
+#[pyo3(signature = (audio, sample_rate, freq_hz, gain_db, q=std::f64::consts::FRAC_1_SQRT_2))]
+fn low_shelf<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    sample_rate: u32,
+    freq_hz: f64,
+    gain_db: f64,
+    q: f64,
+) -> PyResult<Bound<'py, PyAny>> {
+    edit_audio(py, &audio, move |samples, channels| {
+        dsp::low_shelf(samples, channels, sample_rate, freq_hz, gain_db, q)
+    })
+}
+
+/// Apply a high-shelf EQ filter.
+#[pyfunction]
+#[pyo3(signature = (audio, sample_rate, freq_hz, gain_db, q=std::f64::consts::FRAC_1_SQRT_2))]
+fn high_shelf<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    sample_rate: u32,
+    freq_hz: f64,
+    gain_db: f64,
+    q: f64,
+) -> PyResult<Bound<'py, PyAny>> {
+    edit_audio(py, &audio, move |samples, channels| {
+        dsp::high_shelf(samples, channels, sample_rate, freq_hz, gain_db, q)
+    })
+}
+
+/// Remove DC offset with a 20 Hz first-order high-pass filter.
+#[pyfunction]
+fn dc_remove<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    sample_rate: u32,
+) -> PyResult<Bound<'py, PyAny>> {
+    edit_audio(py, &audio, move |samples, channels| {
+        dsp::dc_remove(samples, channels, sample_rate)
+    })
+}
+
+/// Feed-forward dynamic range compressor.
+#[pyfunction]
+#[pyo3(signature = (audio, sample_rate, threshold_db=-20.0, ratio=4.0, attack_ms=10.0, release_ms=100.0, makeup_db=0.0))]
+#[allow(clippy::too_many_arguments)]
+fn compress<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    sample_rate: u32,
+    threshold_db: f64,
+    ratio: f64,
+    attack_ms: f64,
+    release_ms: f64,
+    makeup_db: f64,
+) -> PyResult<Bound<'py, PyAny>> {
+    edit_audio(py, &audio, move |samples, channels| {
+        dsp::compress(
+            samples,
+            channels,
+            sample_rate,
+            threshold_db,
+            ratio,
+            attack_ms,
+            release_ms,
+            makeup_db,
+        )
+    })
+}
+
+/// Lookahead peak limiter with a guaranteed ceiling.
+#[pyfunction]
+#[pyo3(signature = (audio, sample_rate, ceiling_db=-1.0, release_ms=50.0))]
+fn limit<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    sample_rate: u32,
+    ceiling_db: f64,
+    release_ms: f64,
+) -> PyResult<Bound<'py, PyAny>> {
+    edit_audio(py, &audio, move |samples, channels| {
+        dsp::limit(samples, channels, sample_rate, ceiling_db, release_ms)
+    })
+}
+
+/// Feedback delay line with dry/wet mix.
+#[pyfunction]
+#[pyo3(signature = (audio, sample_rate, delay_ms=250.0, feedback=0.35, mix=0.3))]
+fn delay<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    sample_rate: u32,
+    delay_ms: f64,
+    feedback: f64,
+    mix: f64,
+) -> PyResult<Bound<'py, PyAny>> {
+    edit_audio(py, &audio, move |samples, channels| {
+        dsp::delay(samples, channels, sample_rate, delay_ms, feedback, mix)
+    })
+}
+
+/// Mono sine wave at `frequency` Hz as a 1D float32 array.
+#[pyfunction]
+#[pyo3(signature = (frequency, duration, sample_rate=44100, amplitude=0.5))]
+fn sine<'py>(
+    py: Python<'py>,
+    frequency: f64,
+    duration: f64,
+    sample_rate: u32,
+    amplitude: f64,
+) -> PyResult<Bound<'py, PyAny>> {
+    let out = py
+        .detach(move || dsp::sine(frequency, duration, sample_rate, amplitude))
+        .map_err(edit_error)?;
+    into_edit_array(py, out, 1, true)
+}
+
+/// Mono white or pink noise as a 1D float32 array; `seed` makes it deterministic.
+#[pyfunction]
+#[pyo3(signature = (duration, sample_rate=44100, color="white", amplitude=0.1, seed=None))]
+fn noise<'py>(
+    py: Python<'py>,
+    duration: f64,
+    sample_rate: u32,
+    color: &str,
+    amplitude: f64,
+    seed: Option<u64>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let color = dsp::NoiseColor::parse(color).map_err(edit_error)?;
+    let out = py
+        .detach(move || dsp::noise(duration, sample_rate, color, amplitude, seed))
+        .map_err(edit_error)?;
+    into_edit_array(py, out, 1, true)
+}
+
+/// Silent audio. Returns 1D `(frames,)` when `channels == 1`, otherwise 2D
+/// `(frames, channels)`.
+#[pyfunction]
+#[pyo3(signature = (duration, sample_rate=44100, channels=1))]
+fn silence<'py>(
+    py: Python<'py>,
+    duration: f64,
+    sample_rate: u32,
+    channels: i64,
+) -> PyResult<Bound<'py, PyAny>> {
+    if !(0..=i64::from(u16::MAX)).contains(&channels) {
+        return Err(error_with(
+            "usage",
+            "channels must be between 1 and 65535".to_string(),
+        ));
+    }
+    let channels = channels as u16;
+    let out = py
+        .detach(move || dsp::silence(duration, sample_rate, channels))
+        .map_err(edit_error)?;
+    into_edit_array(py, out, channels, channels == 1)
+}
+
+/// Mono frequency sweep as a 1D float32 array, linear or logarithmic.
+#[pyfunction]
+#[pyo3(signature = (start_freq, end_freq, duration, sample_rate=44100, amplitude=0.5, logarithmic=false))]
+fn chirp<'py>(
+    py: Python<'py>,
+    start_freq: f64,
+    end_freq: f64,
+    duration: f64,
+    sample_rate: u32,
+    amplitude: f64,
+    logarithmic: bool,
+) -> PyResult<Bound<'py, PyAny>> {
+    let out = py
+        .detach(move || {
+            dsp::chirp(
+                start_freq,
+                end_freq,
+                duration,
+                sample_rate,
+                amplitude,
+                logarithmic,
+            )
+        })
+        .map_err(edit_error)?;
+    into_edit_array(py, out, 1, true)
+}
+
+struct ComplexSpectrumInput {
+    data: Vec<num_complex::Complex32>,
+    channels: usize,
+    freq_bins: usize,
+    time_frames: usize,
+    one_dimensional: bool,
+}
+
+#[cfg(feature = "numpy")]
+fn copy_complex_spectrum<D: numpy::ndarray::Dimension>(
+    view: numpy::ndarray::ArrayView<'_, num_complex::Complex32, D>,
+) -> PyResult<Vec<num_complex::Complex32>> {
+    match view.as_slice() {
+        Some(slice) => Ok(slice.to_vec()),
+        None => {
+            let mut values = Vec::new();
+            values.try_reserve_exact(view.len()).map_err(|_| {
+                error_with("unsupported", "Cannot allocate spectrum buffer".to_string())
+            })?;
+            values.extend(view.iter().copied());
+            Ok(values)
+        }
+    }
+}
+
+fn complex_spectrum_input(spec: &Bound<'_, PyAny>) -> PyResult<ComplexSpectrumInput> {
+    #[cfg(feature = "numpy")]
+    {
+        use numpy::{
+            dtype, Complex32, PyArray2, PyArray3, PyArrayDescrMethods, PyArrayMethods,
+            PyUntypedArray, PyUntypedArrayMethods,
+        };
+        if let Ok(array) = spec.extract::<Bound<'_, PyArray2<Complex32>>>() {
+            let borrowed = array
+                .try_readonly()
+                .map_err(|e| error_with("usage", e.to_string()))?;
+            let view = borrowed.as_array();
+            let (freq_bins, time_frames) = view.dim();
+            let data = copy_complex_spectrum(view)?;
+            return Ok(ComplexSpectrumInput {
+                data,
+                channels: 1,
+                freq_bins,
+                time_frames,
+                one_dimensional: true,
+            });
+        }
+        if let Ok(array) = spec.extract::<Bound<'_, PyArray3<Complex32>>>() {
+            let borrowed = array
+                .try_readonly()
+                .map_err(|e| error_with("usage", e.to_string()))?;
+            let view = borrowed.as_array();
+            let (channels, freq_bins, time_frames) = view.dim();
+            let data = copy_complex_spectrum(view)?;
+            return Ok(ComplexSpectrumInput {
+                data,
+                channels,
+                freq_bins,
+                time_frames,
+                one_dimensional: false,
+            });
+        }
+        if let Ok(array) = spec.extract::<Bound<'_, PyUntypedArray>>() {
+            if array.dtype().is_equiv_to(&dtype::<Complex32>(spec.py())) {
+                return Err(error_with(
+                    "usage",
+                    format!(
+                        "Spectrum must be a 2D or 3D complex64 array (got {}D)",
+                        array.ndim()
+                    ),
+                ));
+            }
+        }
+        Err(pyo3::exceptions::PyTypeError::new_err(
+            "Expected a 2D or 3D complex64 array with shape (freq_bins, time_frames) or (channels, freq_bins, time_frames)",
+        ))
+    }
+    #[cfg(not(feature = "numpy"))]
+    {
+        let _ = spec;
+        Err(error_with(
+            "unsupported",
+            "NumPy support not enabled. Build with the 'numpy' feature.".to_string(),
+        ))
+    }
+}
+
+fn into_complex_spec_array<'py>(
+    py: Python<'py>,
+    out: spectral::StftOutput,
+    one_dimensional: bool,
+) -> PyResult<Bound<'py, PyAny>> {
+    #[cfg(feature = "numpy")]
+    {
+        use numpy::{Complex32, PyArray1, PyArrayMethods};
+        let flat = PyArray1::<Complex32>::from_vec(py, out.data);
+        if one_dimensional {
+            let shaped = flat
+                .reshape((out.freq_bins, out.time_frames))
+                .map_err(|e| error(e.to_string()))?;
+            Ok(shaped.into_any())
+        } else {
+            let shaped = flat
+                .reshape((out.channels, out.freq_bins, out.time_frames))
+                .map_err(|e| error(e.to_string()))?;
+            Ok(shaped.into_any())
+        }
+    }
+    #[cfg(not(feature = "numpy"))]
+    {
+        let _ = (py, out, one_dimensional);
+        Err(error_with(
+            "unsupported",
+            "NumPy support not enabled. Build with the 'numpy' feature.".to_string(),
+        ))
+    }
+}
+
+fn into_spec_array<'py>(
+    py: Python<'py>,
+    out: spectral::SpecOutput,
+    one_dimensional: bool,
+) -> PyResult<Bound<'py, PyAny>> {
+    #[cfg(feature = "numpy")]
+    {
+        use numpy::{PyArray1, PyArrayMethods};
+        let flat = PyArray1::from_vec(py, out.data);
+        if one_dimensional {
+            let shaped = flat
+                .reshape((out.freq_bins, out.time_frames))
+                .map_err(|e| error(e.to_string()))?;
+            Ok(shaped.into_any())
+        } else {
+            let shaped = flat
+                .reshape((out.channels, out.freq_bins, out.time_frames))
+                .map_err(|e| error(e.to_string()))?;
+            Ok(shaped.into_any())
+        }
+    }
+    #[cfg(not(feature = "numpy"))]
+    {
+        let _ = (py, out, one_dimensional);
+        Err(error_with(
+            "unsupported",
+            "NumPy support not enabled. Build with the 'numpy' feature.".to_string(),
+        ))
+    }
+}
+
+/// Short-time Fourier transform as complex64: `(freq_bins, time_frames)` for
+/// 1D input, `(channels, freq_bins, time_frames)` for 2D input.
+#[pyfunction]
+#[pyo3(signature = (audio, n_fft=2048, hop_length=None, window="hann", center=true))]
+fn stft<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    n_fft: i64,
+    hop_length: Option<i64>,
+    window: &str,
+    center: bool,
+) -> PyResult<Bound<'py, PyAny>> {
+    let FramesInput {
+        samples,
+        channels,
+        one_dimensional,
+    } = numpy_frames_info(&audio)?;
+    let n_fft = non_negative_usize(n_fft, "n_fft")?;
+    let hop_length = match hop_length {
+        Some(hop) => Some(non_negative_usize(hop, "hop_length")?),
+        None => None,
+    };
+    let window = spectral::Window::parse(window).map_err(edit_error)?;
+    let out = py
+        .detach(move || {
+            spectral::stft(
+                &samples,
+                channels as usize,
+                n_fft,
+                hop_length,
+                window,
+                center,
+            )
+        })
+        .map_err(edit_error)?;
+    into_complex_spec_array(py, out, one_dimensional)
+}
+
+/// Inverse STFT: 2D complex64 `(freq_bins, time_frames)` returns 1D `(frames,)`;
+/// 3D `(channels, freq_bins, time_frames)` returns 2D `(frames, channels)`.
+#[pyfunction]
+#[pyo3(signature = (spec, hop_length=None, window="hann", center=true, length=None))]
+fn istft<'py>(
+    py: Python<'py>,
+    spec: Bound<'_, PyAny>,
+    hop_length: Option<i64>,
+    window: &str,
+    center: bool,
+    length: Option<i64>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let input = complex_spectrum_input(&spec)?;
+    let hop_length = match hop_length {
+        Some(hop) => Some(non_negative_usize(hop, "hop_length")?),
+        None => None,
+    };
+    let length = match length {
+        Some(len) => Some(non_negative_usize(len, "length")?),
+        None => None,
+    };
+    let window = spectral::Window::parse(window).map_err(edit_error)?;
+    let channels = array_channels(input.channels)?;
+    let ComplexSpectrumInput {
+        data,
+        channels: channel_count,
+        freq_bins,
+        time_frames,
+        one_dimensional,
+    } = input;
+    let out = py
+        .detach(move || {
+            spectral::istft(
+                &data,
+                channel_count,
+                freq_bins,
+                time_frames,
+                hop_length,
+                window,
+                center,
+                length,
+            )
+        })
+        .map_err(edit_error)?;
+    if one_dimensional {
+        into_edit_array(py, out, 1, true)
+    } else {
+        into_edit_array(py, out, channels, false)
+    }
+}
+
+/// Magnitude/power spectrogram: `(freq_bins, time_frames)` for 1D input,
+/// `(channels, freq_bins, time_frames)` for 2D input.
+#[pyfunction]
+#[pyo3(signature = (audio, n_fft=2048, hop_length=None, power=2.0, window="hann", center=true))]
+fn spectrogram<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    n_fft: i64,
+    hop_length: Option<i64>,
+    power: f64,
+    window: &str,
+    center: bool,
+) -> PyResult<Bound<'py, PyAny>> {
+    let FramesInput {
+        samples,
+        channels,
+        one_dimensional,
+    } = numpy_frames_info(&audio)?;
+    let n_fft = non_negative_usize(n_fft, "n_fft")?;
+    let hop_length = match hop_length {
+        Some(hop) => Some(non_negative_usize(hop, "hop_length")?),
+        None => None,
+    };
+    let window = spectral::Window::parse(window).map_err(edit_error)?;
+    let out = py
+        .detach(move || {
+            spectral::spectrogram(
+                &samples,
+                channels as usize,
+                n_fft,
+                hop_length,
+                power,
+                window,
+                center,
+            )
+        })
+        .map_err(edit_error)?;
+    into_spec_array(py, out, one_dimensional)
+}
+
+/// Mel spectrogram: `(n_mels, time_frames)` for 1D input,
+/// `(channels, n_mels, time_frames)` for 2D input. `db=true` returns dB.
+#[pyfunction]
+#[pyo3(signature = (audio, sample_rate, n_fft=2048, hop_length=None, n_mels=128, fmin=0.0, fmax=None, power=2.0, window="hann", center=true, db=false))]
+#[allow(clippy::too_many_arguments)]
+fn mel_spectrogram<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    sample_rate: u32,
+    n_fft: i64,
+    hop_length: Option<i64>,
+    n_mels: i64,
+    fmin: f64,
+    fmax: Option<f64>,
+    power: f64,
+    window: &str,
+    center: bool,
+    db: bool,
+) -> PyResult<Bound<'py, PyAny>> {
+    let FramesInput {
+        samples,
+        channels,
+        one_dimensional,
+    } = numpy_frames_info(&audio)?;
+    let n_fft = non_negative_usize(n_fft, "n_fft")?;
+    let hop_length = match hop_length {
+        Some(hop) => Some(non_negative_usize(hop, "hop_length")?),
+        None => None,
+    };
+    let n_mels = non_negative_usize(n_mels, "n_mels")?;
+    let window = spectral::Window::parse(window).map_err(edit_error)?;
+    let out = py
+        .detach(move || {
+            spectral::mel_spectrogram(
+                &samples,
+                channels as usize,
+                sample_rate,
+                n_fft,
+                hop_length,
+                n_mels,
+                fmin,
+                fmax,
+                power,
+                window,
+                center,
+                db,
+            )
+        })
+        .map_err(edit_error)?;
+    into_spec_array(py, out, one_dimensional)
+}
+
+/// MFCC: `(n_mfcc, time_frames)` for 1D input,
+/// `(channels, n_mfcc, time_frames)` for 2D input.
+#[pyfunction]
+#[pyo3(signature = (audio, sample_rate, n_mfcc=20, n_fft=2048, hop_length=None, n_mels=128, fmin=0.0, fmax=None, window="hann", center=true))]
+#[allow(clippy::too_many_arguments)]
+fn mfcc<'py>(
+    py: Python<'py>,
+    audio: Bound<'_, PyAny>,
+    sample_rate: u32,
+    n_mfcc: i64,
+    n_fft: i64,
+    hop_length: Option<i64>,
+    n_mels: i64,
+    fmin: f64,
+    fmax: Option<f64>,
+    window: &str,
+    center: bool,
+) -> PyResult<Bound<'py, PyAny>> {
+    let FramesInput {
+        samples,
+        channels,
+        one_dimensional,
+    } = numpy_frames_info(&audio)?;
+    let n_mfcc = non_negative_usize(n_mfcc, "n_mfcc")?;
+    let n_fft = non_negative_usize(n_fft, "n_fft")?;
+    let hop_length = match hop_length {
+        Some(hop) => Some(non_negative_usize(hop, "hop_length")?),
+        None => None,
+    };
+    let n_mels = non_negative_usize(n_mels, "n_mels")?;
+    let window = spectral::Window::parse(window).map_err(edit_error)?;
+    let out = py
+        .detach(move || {
+            spectral::mfcc(
+                &samples,
+                channels as usize,
+                sample_rate,
+                n_mfcc,
+                n_fft,
+                hop_length,
+                n_mels,
+                fmin,
+                fmax,
+                window,
+                center,
+            )
+        })
+        .map_err(edit_error)?;
+    into_spec_array(py, out, one_dimensional)
 }
 
 /// Extracts interleaved f32 samples from a 1D mono or 2D `(channels, frames)`
@@ -1143,6 +2166,40 @@ fn sound_rs(_py: Python<'_>, m: Bound<'_, PyModule>) -> PyResult<()> {
             "normalize",
             "peak",
             "rms",
+            "mix",
+            "overlay",
+            "crossfade",
+            "reverse",
+            "to_mono",
+            "to_stereo",
+            "pan",
+            "resample",
+            "change_speed",
+            "detect_silence",
+            "trim_silence",
+            "split_on_silence",
+            "lufs",
+            "normalize_lufs",
+            "lowpass",
+            "highpass",
+            "bandpass",
+            "notch",
+            "eq_band",
+            "low_shelf",
+            "high_shelf",
+            "dc_remove",
+            "compress",
+            "limit",
+            "delay",
+            "sine",
+            "noise",
+            "silence",
+            "chirp",
+            "stft",
+            "istft",
+            "spectrogram",
+            "mel_spectrogram",
+            "mfcc",
             "play_sine_wave",
             "cli",
             "Decoder",
@@ -1164,6 +2221,40 @@ fn sound_rs(_py: Python<'_>, m: Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(normalize, &m)?)?;
     m.add_function(wrap_pyfunction!(peak, &m)?)?;
     m.add_function(wrap_pyfunction!(rms, &m)?)?;
+    m.add_function(wrap_pyfunction!(mix, &m)?)?;
+    m.add_function(wrap_pyfunction!(overlay, &m)?)?;
+    m.add_function(wrap_pyfunction!(crossfade, &m)?)?;
+    m.add_function(wrap_pyfunction!(reverse, &m)?)?;
+    m.add_function(wrap_pyfunction!(to_mono, &m)?)?;
+    m.add_function(wrap_pyfunction!(to_stereo, &m)?)?;
+    m.add_function(wrap_pyfunction!(pan, &m)?)?;
+    m.add_function(wrap_pyfunction!(resample, &m)?)?;
+    m.add_function(wrap_pyfunction!(change_speed, &m)?)?;
+    m.add_function(wrap_pyfunction!(detect_silence, &m)?)?;
+    m.add_function(wrap_pyfunction!(trim_silence, &m)?)?;
+    m.add_function(wrap_pyfunction!(split_on_silence, &m)?)?;
+    m.add_function(wrap_pyfunction!(lufs, &m)?)?;
+    m.add_function(wrap_pyfunction!(normalize_lufs, &m)?)?;
+    m.add_function(wrap_pyfunction!(lowpass, &m)?)?;
+    m.add_function(wrap_pyfunction!(highpass, &m)?)?;
+    m.add_function(wrap_pyfunction!(bandpass, &m)?)?;
+    m.add_function(wrap_pyfunction!(notch, &m)?)?;
+    m.add_function(wrap_pyfunction!(eq_band, &m)?)?;
+    m.add_function(wrap_pyfunction!(low_shelf, &m)?)?;
+    m.add_function(wrap_pyfunction!(high_shelf, &m)?)?;
+    m.add_function(wrap_pyfunction!(dc_remove, &m)?)?;
+    m.add_function(wrap_pyfunction!(compress, &m)?)?;
+    m.add_function(wrap_pyfunction!(limit, &m)?)?;
+    m.add_function(wrap_pyfunction!(delay, &m)?)?;
+    m.add_function(wrap_pyfunction!(sine, &m)?)?;
+    m.add_function(wrap_pyfunction!(noise, &m)?)?;
+    m.add_function(wrap_pyfunction!(silence, &m)?)?;
+    m.add_function(wrap_pyfunction!(chirp, &m)?)?;
+    m.add_function(wrap_pyfunction!(stft, &m)?)?;
+    m.add_function(wrap_pyfunction!(istft, &m)?)?;
+    m.add_function(wrap_pyfunction!(spectrogram, &m)?)?;
+    m.add_function(wrap_pyfunction!(mel_spectrogram, &m)?)?;
+    m.add_function(wrap_pyfunction!(mfcc, &m)?)?;
     m.add_function(wrap_pyfunction!(load_many, &m)?)?;
     m.add_function(wrap_pyfunction!(play_array, &m)?)?;
     m.add_function(wrap_pyfunction!(play_sine_wave, &m)?)?;
