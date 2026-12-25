@@ -97,6 +97,136 @@ class EditTests(unittest.TestCase):
         sound_rs.join([a, b])
         np.testing.assert_array_equal(a, original)
 
+    def test_join_accepts_strided_views_and_mixed_1d_with_column_arrays(self):
+        base = np.arange(48, dtype=np.float32).reshape(8, 6) * 0.25 - 1.0
+        strided_2d = base[::2, 1::2]
+        reversed_cols = base[::-1, ::2]
+        fortran = np.asfortranarray(base[:, ::2])
+        broadcast = np.broadcast_to(np.array([0.25, -0.5], dtype=np.float32), (5, 2))
+        strided_family = (
+            [strided_2d, reversed_cols],
+            [fortran, strided_2d[::-1]],
+            [reversed_cols[::-1], fortran[::2]],
+            [broadcast, base[:, ::3]],
+            [base[::-1, 1::3], broadcast[::-1]],
+        )
+        for parts in strided_family:
+            with self.subTest(shapes=[part.shape for part in parts]):
+                joined = sound_rs.join(parts)
+                expected = np.concatenate([np.asarray(part) for part in parts])
+                self.assertEqual(joined.shape, expected.shape)
+                self.assertEqual(joined.dtype, np.float32)
+                np.testing.assert_array_equal(joined, expected)
+
+        strided_1d = base.ravel()[::3]
+        reversed_1d = strided_1d[::-1]
+        empty_1d = np.array([], dtype=np.float32)
+        for parts in (
+            [strided_1d, reversed_1d],
+            [empty_1d, strided_1d],
+            [strided_1d[::-2], reversed_1d],
+        ):
+            joined = sound_rs.join(parts)
+            expected = np.concatenate(parts)
+            self.assertEqual(joined.shape, expected.shape)
+            self.assertEqual(joined.dtype, np.float32)
+            np.testing.assert_array_equal(joined, expected)
+
+        mono = np.array([1.0, -2.0, 3.0], dtype=np.float32)
+        column = np.array([[4.0], [5.0]], dtype=np.float32)
+        column_strided = np.arange(12, dtype=np.float32).reshape(6, 2)[::2, 1:2]
+        for parts in (
+            [mono, column],
+            [column, mono],
+            [mono, column_strided],
+            [column_strided, np.zeros((0,), dtype=np.float32)],
+        ):
+            joined = sound_rs.join(parts)
+            expected = np.concatenate(
+                [
+                    np.asarray(part).reshape(-1, 1) if part.ndim == 1 else np.asarray(part)
+                    for part in parts
+                ]
+            )
+            self.assertEqual(joined.shape, expected.shape)
+            self.assertEqual(joined.dtype, np.float32)
+            np.testing.assert_array_equal(joined, expected)
+
+    def test_join_reports_non_finite_in_later_inputs_with_input_flat_index(self):
+        first = np.array([0.5, -0.5], dtype=np.float32)
+        second = np.arange(70, dtype=np.float32) * 0.01
+        second[65] = np.nan
+        with self.assertRaises(sound_rs.SoundRsError) as raised:
+            sound_rs.join([first, second])
+        self.assertEqual(raised.exception.code, "usage")
+        self.assertEqual(
+            str(raised.exception),
+            "Audio contains a non-finite sample at flat index 65: NaN",
+        )
+
+        stereo = np.ones((4, 2), dtype=np.float32)
+        third = np.arange(40, dtype=np.float32).reshape(10, 4)[::2, ::2]
+        third[2, 1] = -np.inf
+        with self.assertRaises(sound_rs.SoundRsError) as raised:
+            sound_rs.join([stereo, stereo, third])
+        self.assertEqual(raised.exception.code, "usage")
+        self.assertEqual(
+            str(raised.exception),
+            "Audio contains a non-finite sample at flat index 5: -inf",
+        )
+
+        strided_flat = np.arange(100, dtype=np.float32)[::4]
+        strided_flat[20] = np.inf
+        with self.assertRaises(sound_rs.SoundRsError) as raised:
+            sound_rs.join([first, strided_flat])
+        self.assertEqual(raised.exception.code, "usage")
+        self.assertEqual(
+            str(raised.exception),
+            "Audio contains a non-finite sample at flat index 20: inf",
+        )
+
+    def test_join_validation_order_and_error_kinds(self):
+        mono = np.ones(4, dtype=np.float32)
+        stereo = np.ones((4, 2), dtype=np.float32)
+        with self.assertRaises(TypeError):
+            sound_rs.join(123)
+        for invalid in (
+            np.zeros(2, dtype=np.float64),
+            np.zeros((2, 1, 1), dtype=np.float32),
+            np.array(1.0, dtype=np.float32),
+        ):
+            with self.assertRaises(TypeError):
+                sound_rs.join([mono, invalid])
+        # An invalid element anywhere beats a channel mismatch seen earlier.
+        with self.assertRaises(TypeError):
+            sound_rs.join([stereo, mono, np.zeros(2, dtype=np.float64)])
+        self.assert_code("usage", sound_rs.join, [])
+        self.assert_code("usage", sound_rs.join, [stereo, mono])
+        self.assert_code("usage", sound_rs.join, [np.zeros((2, 0), dtype=np.float32)])
+        self.assert_code(
+            "usage", sound_rs.join, [np.zeros((1, 65536), dtype=np.float32)]
+        )
+        self.assert_code(
+            "usage",
+            sound_rs.join,
+            [stereo, np.zeros((1, 65536), dtype=np.float32)],
+        )
+
+    def test_join_huge_broadcast_shapes_fail_cleanly(self):
+        huge_2d = np.broadcast_to(np.zeros(1, dtype=np.float32), (10**15, 2))
+        huge_1d = np.broadcast_to(np.zeros(1, dtype=np.float32), (10**15,))
+        huge_column = np.broadcast_to(np.zeros(1, dtype=np.float32), (10**15, 1))
+        mono = np.ones(4, dtype=np.float32)
+        for label, parts in (
+            ("1d", [huge_1d]),
+            ("2d", [huge_2d]),
+            ("small then 1d", [mono, huge_1d]),
+            ("1d then column", [huge_1d, huge_column]),
+            ("repeated 1d", [huge_1d, huge_1d]),
+        ):
+            with self.subTest(case=label):
+                self.assert_code("unsupported", sound_rs.join, parts)
+
     def test_gain_uses_decibels(self):
         audio = np.array([0.25, -0.5], dtype=np.float32)
         doubled = sound_rs.gain(audio, 20.0 * np.log10(2.0))

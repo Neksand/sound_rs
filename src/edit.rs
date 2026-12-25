@@ -5,11 +5,11 @@
 //! frames; inputs are never mutated. Non-finite input samples are rejected so
 //! levels and normalization cannot silently propagate NaN/Inf.
 
-fn non_finite_error(index: usize, sample: f32) -> String {
+pub(crate) fn non_finite_error(index: usize, sample: f32) -> String {
     format!("Audio contains a non-finite sample at flat index {index}: {sample}")
 }
 
-fn check_finite(samples: &[f32]) -> Result<(), String> {
+pub(crate) fn check_finite(samples: &[f32]) -> Result<(), String> {
     let (chunks, remainder) = samples.as_chunks::<64>();
     for (chunk_index, chunk) in chunks.iter().enumerate() {
         if !chunk.iter().all(|sample| sample.is_finite()) {
@@ -32,8 +32,16 @@ fn check_finite(samples: &[f32]) -> Result<(), String> {
 }
 
 fn max_abs(samples: &[f32]) -> f32 {
-    let mut peak = 0.0_f32;
-    for &sample in samples {
+    let (chunks, remainder) = samples.as_chunks::<4>();
+    let (mut m0, mut m1, mut m2, mut m3) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+    for chunk in chunks {
+        m0 = m0.max(chunk[0].abs());
+        m1 = m1.max(chunk[1].abs());
+        m2 = m2.max(chunk[2].abs());
+        m3 = m3.max(chunk[3].abs());
+    }
+    let mut peak = m0.max(m1).max(m2).max(m3);
+    for &sample in remainder {
         peak = peak.max(sample.abs());
     }
     peak
@@ -102,6 +110,7 @@ pub(crate) fn trim_in_place(
 }
 
 /// Copies only the selected frame range out of a borrowed buffer.
+#[cfg(any(feature = "numpy", test))]
 pub(crate) fn trim_slice(
     samples: &[f32],
     channels: usize,
@@ -133,6 +142,7 @@ pub(crate) fn trim(
 }
 
 /// Concatenates clips in order. Every clip must have the same channel count.
+#[cfg(test)]
 pub(crate) fn join(parts: &[(&[f32], usize)]) -> Result<Vec<f32>, String> {
     let Some(((first, first_channels), rest)) = parts.split_first() else {
         return Err("join requires at least one array".to_string());
@@ -175,12 +185,21 @@ pub(crate) fn gain_in_place(samples: &mut [f32], db: f64) -> Result<(), String> 
     if !factor.is_finite() {
         return Err(format!("Gain of {db} dB is too large"));
     }
-    check_finite(samples)?;
-    for sample in samples.iter_mut() {
-        *sample = (*sample as f64 * factor) as f32;
-    }
-    if !samples.iter().all(|sample| sample.is_finite()) {
-        return Err(format!("Gain of {db} dB overflows float32 samples"));
+    for (chunk_index, chunk) in samples.chunks_mut(64).enumerate() {
+        if !chunk.iter().all(|sample| sample.is_finite()) {
+            let base = chunk_index * 64;
+            for (offset, &sample) in chunk.iter().enumerate() {
+                if !sample.is_finite() {
+                    return Err(non_finite_error(base + offset, sample));
+                }
+            }
+        }
+        for sample in chunk.iter_mut() {
+            *sample = (*sample as f64 * factor) as f32;
+        }
+        if !chunk.iter().all(|sample| sample.is_finite()) {
+            return Err(format!("Gain of {db} dB overflows float32 samples"));
+        }
     }
     Ok(())
 }
@@ -267,19 +286,33 @@ pub(crate) fn normalize_in_place(samples: &mut [f32], target_peak: f64) -> Resul
     if !target_peak.is_finite() || target_peak <= 0.0 || !target.is_finite() || target <= 0.0 {
         return Err("target_peak must be finite and positive in the float32 range".to_string());
     }
-    check_finite(samples)?;
-    let peak = max_abs(samples);
+    // Pass 1: validate finiteness and find the peak while each chunk is hot in L1.
+    let mut peak = 0.0_f32;
+    for (chunk_index, chunk) in samples.chunks(64).enumerate() {
+        if !chunk.iter().all(|sample| sample.is_finite()) {
+            let base = chunk_index * 64;
+            for (offset, &sample) in chunk.iter().enumerate() {
+                if !sample.is_finite() {
+                    return Err(non_finite_error(base + offset, sample));
+                }
+            }
+        }
+        peak = peak.max(max_abs(chunk));
+    }
     if peak == 0.0 {
         return Ok(());
     }
     let factor = target as f64 / peak as f64;
-    for sample in samples.iter_mut() {
-        *sample = (*sample as f64 * factor) as f32;
-    }
-    if !samples.iter().all(|sample| sample.is_finite()) {
-        return Err(format!(
-            "target_peak {target_peak} is too large for float32 output"
-        ));
+    // Pass 2: scale and check overflow per chunk in L1.
+    for chunk in samples.chunks_mut(64) {
+        for sample in chunk.iter_mut() {
+            *sample = (*sample as f64 * factor) as f32;
+        }
+        if !chunk.iter().all(|sample| sample.is_finite()) {
+            return Err(format!(
+                "target_peak {target_peak} is too large for float32 output"
+            ));
+        }
     }
     Ok(())
 }
@@ -401,6 +434,7 @@ pub(crate) fn rms(samples: &[f32]) -> Result<f64, String> {
 }
 
 /// Peak over a non-contiguous NumPy view without copying it into a Vec.
+#[cfg(any(feature = "numpy", test))]
 pub(crate) fn peak_iter<I: IntoIterator<Item = f32>>(samples: I) -> Result<f64, String> {
     let mut peak = 0.0_f32;
     for (index, sample) in samples.into_iter().enumerate() {
@@ -413,6 +447,7 @@ pub(crate) fn peak_iter<I: IntoIterator<Item = f32>>(samples: I) -> Result<f64, 
 }
 
 /// RMS over a non-contiguous NumPy view without copying it into a Vec.
+#[cfg(any(feature = "numpy", test))]
 pub(crate) fn rms_iter<I: IntoIterator<Item = f32>>(samples: I) -> Result<f64, String> {
     let mut sum = 0.0_f64;
     let mut count = 0usize;
@@ -745,5 +780,82 @@ mod tests {
         assert!(fade_in_place(&mut samples, 2, 1000, 0)
             .unwrap_err()
             .contains("exceeds"));
+    }
+
+    #[test]
+    fn max_abs_covers_four_lanes_and_remainders() {
+        assert_eq!(max_abs(&[]), 0.0);
+        for len in 0..=70 {
+            let baseline = vec![0.25_f32; len];
+            assert_eq!(
+                max_abs(&baseline),
+                if len == 0 { 0.0 } else { 0.25 },
+                "len {len}"
+            );
+            for index in [0, len / 2, len.saturating_sub(1)] {
+                if len == 0 {
+                    continue;
+                }
+                let mut samples = baseline.clone();
+                samples[index] = -0.75;
+                assert_eq!(max_abs(&samples), 0.75, "len {len} peak at {index}");
+            }
+        }
+        let mut samples = vec![0.1_f32; 131];
+        for index in [0, 1, 2, 3, 4, 63, 64, 65, 127, 128, 130] {
+            samples[index] = -0.9;
+            assert_eq!(max_abs(&samples), 0.9, "peak at {index}");
+            samples[index] = 0.1;
+        }
+    }
+
+    #[test]
+    fn gain_in_place_reports_exact_chunked_non_finite_index_and_overflow() {
+        let mut samples = vec![0.25_f32; 200];
+        for index in [0, 1, 63, 64, 65, 127, 128, 191, 199] {
+            for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                samples[index] = bad;
+                assert_eq!(
+                    gain_in_place(&mut samples, 0.0).unwrap_err(),
+                    format!("Audio contains a non-finite sample at flat index {index}: {bad}")
+                );
+                samples[index] = 0.25;
+            }
+        }
+        let mut overflow = vec![0.5_f32; 200];
+        overflow[150] = 1e38;
+        assert_eq!(
+            gain_in_place(&mut overflow, 100.0).unwrap_err(),
+            "Gain of 100 dB overflows float32 samples"
+        );
+        let mut scaled: Vec<f32> = (0..130).map(|i| (i % 7) as f32 * 0.125).collect();
+        let original = scaled.clone();
+        gain_in_place(&mut scaled, 20.0 * 2.0_f64.log10()).unwrap();
+        for (after, before) in scaled.iter().zip(&original) {
+            assert!((*after - before * 2.0).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn normalize_in_place_reports_exact_chunked_non_finite_index_and_scales_chunks() {
+        let mut samples = vec![0.5_f32; 200];
+        for index in [0, 1, 63, 64, 65, 127, 128, 191, 199] {
+            samples[index] = f32::NAN;
+            assert_eq!(
+                normalize_in_place(&mut samples, 0.25).unwrap_err(),
+                format!("Audio contains a non-finite sample at flat index {index}: NaN")
+            );
+            samples[index] = 0.5;
+        }
+        let mut scaled: Vec<f32> = (0..130).map(|i| ((i as f32) * 0.01).sin()).collect();
+        normalize_in_place(&mut scaled, 0.75).unwrap();
+        assert!((max_abs(&scaled) - 0.75).abs() < 1e-6);
+
+        let mut wide = vec![0.0_f32; 130];
+        wide[64] = f32::MAX;
+        wide[129] = -f32::MAX;
+        normalize_in_place(&mut wide, f32::MAX as f64).unwrap();
+        assert_eq!(wide[64], f32::MAX);
+        assert_eq!(wide[129], -f32::MAX);
     }
 }

@@ -461,6 +461,39 @@ fn trim<'py>(
     into_edit_array(py, samples, channels, one_dimensional)
 }
 
+#[cfg(feature = "numpy")]
+enum JoinArray<'py> {
+    One(numpy::PyReadonlyArray1<'py, f32>),
+    Two(numpy::PyReadonlyArray2<'py, f32>),
+}
+
+#[cfg(feature = "numpy")]
+struct JoinPart<'py> {
+    array: JoinArray<'py>,
+    channels: u16,
+    len: usize,
+    one_dimensional: bool,
+}
+
+#[cfg(feature = "numpy")]
+fn append_join_view<D: numpy::ndarray::Dimension>(
+    view: numpy::ndarray::ArrayView<'_, f32, D>,
+    out: &mut Vec<f32>,
+) -> Result<(), String> {
+    if let Some(slice) = view.as_slice() {
+        edit::check_finite(slice)?;
+        out.extend_from_slice(slice);
+    } else {
+        for (index, &sample) in view.iter().enumerate() {
+            if !sample.is_finite() {
+                return Err(edit::non_finite_error(index, sample));
+            }
+            out.push(sample);
+        }
+    }
+    Ok(())
+}
+
 /// Concatenate float32 arrays in order. All arrays must share a channel count;
 /// the result is 1D only when every input is 1D.
 #[pyfunction]
@@ -480,29 +513,89 @@ fn join<'py>(py: Python<'py>, arrays: &Bound<'py, PyAny>) -> PyResult<Bound<'py,
     if arrays.is_empty() {
         return Err(edit_error("join requires at least one array".to_string()));
     }
-    let mut inputs = Vec::with_capacity(arrays.len());
-    for array in &arrays {
-        inputs.push(numpy_frames_info(array)?);
+
+    #[cfg(not(feature = "numpy"))]
+    {
+        let _ = py;
+        Err(error_with(
+            "unsupported",
+            "NumPy support not enabled. Build with the 'numpy' feature.".to_string(),
+        ))
     }
-    let channels = inputs[0].channels;
-    let mut one_dimensional = true;
-    for input in &inputs {
-        if input.channels != channels {
-            return Err(edit_error(format!(
-                "All arrays must have the same channel count (expected {channels}, got {})",
-                input.channels
-            )));
+
+    #[cfg(feature = "numpy")]
+    {
+        use numpy::{PyArray1, PyArray2, PyArrayMethods};
+
+        let mut parts: Vec<JoinPart<'py>> = Vec::with_capacity(arrays.len());
+        for array in &arrays {
+            if let Ok(array) = array.extract::<Bound<'py, PyArray1<f32>>>() {
+                let borrowed = array
+                    .try_readonly()
+                    .map_err(|e| error_with("usage", e.to_string()))?;
+                let len = borrowed.as_array().len();
+                parts.push(JoinPart {
+                    array: JoinArray::One(borrowed),
+                    channels: 1,
+                    len,
+                    one_dimensional: true,
+                });
+                continue;
+            }
+            if let Ok(array) = array.extract::<Bound<'py, PyArray2<f32>>>() {
+                let borrowed = array
+                    .try_readonly()
+                    .map_err(|e| error_with("usage", e.to_string()))?;
+                let (frames, channels) = borrowed.as_array().dim();
+                let channel_count = array_channels(channels)?;
+                let len = frames
+                    .checked_mul(channels)
+                    .ok_or_else(|| edit_error("Cannot allocate joined audio buffer".to_string()))?;
+                parts.push(JoinPart {
+                    array: JoinArray::Two(borrowed),
+                    channels: channel_count,
+                    len,
+                    one_dimensional: false,
+                });
+                continue;
+            }
+            return Err(pyo3::exceptions::PyTypeError::new_err(
+                "Expected a 1D or 2D float32 array with shape (frames,) or (frames, channels)",
+            ));
         }
-        if !input.one_dimensional {
-            one_dimensional = false;
+
+        let channels = parts[0].channels;
+        let mut one_dimensional = true;
+        for part in &parts {
+            if part.channels != channels {
+                return Err(edit_error(format!(
+                    "All arrays must have the same channel count (expected {channels}, got {})",
+                    part.channels
+                )));
+            }
+            if !part.one_dimensional {
+                one_dimensional = false;
+            }
         }
+
+        let mut total = 0usize;
+        for part in &parts {
+            total = total
+                .checked_add(part.len)
+                .ok_or_else(|| edit_error("Cannot allocate joined audio buffer".to_string()))?;
+        }
+        let mut out = Vec::new();
+        out.try_reserve_exact(total)
+            .map_err(|_| edit_error("Cannot allocate joined audio buffer".to_string()))?;
+        for part in &parts {
+            let result = match &part.array {
+                JoinArray::One(guard) => append_join_view(guard.as_array(), &mut out),
+                JoinArray::Two(guard) => append_join_view(guard.as_array(), &mut out),
+            };
+            result.map_err(edit_error)?;
+        }
+        into_edit_array(py, out, channels, one_dimensional)
     }
-    let parts: Vec<(&[f32], usize)> = inputs
-        .iter()
-        .map(|input| (input.samples.as_slice(), input.channels as usize))
-        .collect();
-    let out = py.detach(|| edit::join(&parts)).map_err(edit_error)?;
-    into_edit_array(py, out, channels, one_dimensional)
 }
 
 /// Apply a gain in decibels (`factor = 10^(db/20)`) to a float32 array.
@@ -790,10 +883,10 @@ pub(crate) fn into_array(py: Python<'_>, audio: audio::Audio) -> PyResult<(Bound
     #[cfg(not(feature = "numpy"))]
     {
         let _ = (py, audio);
-        return Err(error_with(
+        Err(error_with(
             "unsupported",
             "NumPy support not enabled. Build with the 'numpy' feature.".to_string(),
-        ));
+        ))
     }
 
     #[cfg(feature = "numpy")]

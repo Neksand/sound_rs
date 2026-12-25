@@ -123,6 +123,67 @@ class ValidationTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             sound_rs.write_bytes(np.zeros(2, dtype=np.float64), 44100)
 
+    def test_write_rejects_non_finite_samples_across_chunk_boundaries(self):
+        sentinel = b"existing file must survive rejected input"
+        for length in (64, 65, 129):
+            for index in (0, 63, 64, length - 1):
+                if index >= length:
+                    continue
+                for bad in (np.nan, np.inf, -np.inf):
+                    samples = np.zeros(length, dtype=np.float32)
+                    samples[index] = bad
+                    with self.subTest(length=length, index=index, bad=bad):
+                        self.output.write_bytes(sentinel)
+                        self.assert_code(
+                            "usage", sound_rs.write, str(self.output), samples, 44100
+                        )
+                        self.assertEqual(self.output.read_bytes(), sentinel)
+                        self.assert_code("usage", sound_rs.write_bytes, samples, 44100)
+        for length in (64, 65, 129):
+            samples = np.zeros(length, dtype=np.float32)
+            raw = sound_rs.write_bytes(samples, 44100, "float32")
+            decoded, _ = sound_rs.load_bytes(raw)
+            np.testing.assert_array_equal(decoded, samples.reshape(-1, 1))
+
+    def test_wav_writer_rejects_non_finite_after_first_chunk(self):
+        samples = np.zeros(130, dtype=np.float32)
+        samples[64] = np.nan
+        with self.assertRaises(sound_rs.SoundRsError) as raised:
+            with sound_rs.WavWriter(str(self.output), 8000, 1) as writer:
+                writer.write(samples)
+        self.assertEqual(raised.exception.code, "usage")
+        self.assertEqual(writer.frames, 0)
+
+    def test_join_strided_views_and_huge_broadcasts(self):
+        base = np.arange(36, dtype=np.float32).reshape(6, 6)
+        view_a = base[::2, 1::2]
+        view_b = np.asfortranarray(base[::-1, ::2])
+        joined = sound_rs.join([view_a, view_b, base[1:3, 1::2]])
+        expected = np.concatenate([np.asarray(view_a), np.asarray(view_b), base[1:3, 1::2]])
+        np.testing.assert_array_equal(joined, expected)
+
+        mono = np.arange(4, dtype=np.float32)
+        column = np.arange(6, dtype=np.float32).reshape(3, 2)[:, 1:2]
+        mixed = sound_rs.join([mono, column])
+        np.testing.assert_array_equal(
+            mixed, np.concatenate([mono.reshape(-1, 1), np.asarray(column)])
+        )
+        self.assertEqual(mixed.shape, (7, 1))
+
+        poisoned = np.zeros(70, dtype=np.float32)
+        poisoned[65] = np.inf
+        with self.assertRaises(sound_rs.SoundRsError) as raised:
+            sound_rs.join([mono, np.ones(3, dtype=np.float32), poisoned])
+        self.assertEqual(raised.exception.code, "usage")
+        self.assertEqual(
+            str(raised.exception),
+            "Audio contains a non-finite sample at flat index 65: inf",
+        )
+
+        huge = np.broadcast_to(np.zeros(1, dtype=np.float32), (10**15,))
+        self.assert_code("unsupported", sound_rs.join, [huge])
+        self.assert_code("unsupported", sound_rs.join, [mono, huge])
+
     def test_pcm24_padding_is_in_riff_size(self):
         sound_rs.write(str(self.output), np.array([0.5], dtype=np.float32), 44100, "pcm24")
         data = self.output.read_bytes()

@@ -91,6 +91,15 @@ fn encode(samples: &[f32], subtype: Subtype, out: &mut Vec<u8>) {
     }
 }
 
+/// Chunked so the compiler can vectorize the finiteness scan on large buffers.
+fn all_finite(samples: &[f32]) -> bool {
+    let (chunks, remainder) = samples.as_chunks::<64>();
+    chunks
+        .iter()
+        .all(|chunk| chunk.iter().all(|sample| sample.is_finite()))
+        && remainder.iter().all(|sample| sample.is_finite())
+}
+
 const ENCODE_CHUNK: usize = 64 * 1024;
 
 #[derive(Debug)]
@@ -192,7 +201,7 @@ pub(crate) fn wav_bytes(
     subtype: Subtype,
 ) -> Result<Vec<u8>, String> {
     let layout = wav_layout(samples.len(), channels, rate, subtype)?;
-    if samples.iter().any(|sample| !sample.is_finite()) {
+    if !all_finite(samples) {
         return Err("Audio samples must be finite (no NaN or infinity)".to_string());
     }
 
@@ -288,7 +297,7 @@ impl<W: Write + Seek> WavStream<W> {
         if samples.is_empty() {
             return Ok(());
         }
-        if samples.iter().any(|sample| !sample.is_finite()) {
+        if !all_finite(samples) {
             return Err(WriteError::Usage(
                 "Audio samples must be finite (no NaN or infinity)".to_string(),
             ));
@@ -372,7 +381,7 @@ pub(crate) fn write(
         )));
     }
     wav_layout(samples.len(), channels, rate, subtype).map_err(WriteError::Usage)?;
-    if !samples.iter().all(|sample| sample.is_finite()) {
+    if !all_finite(samples) {
         return Err(WriteError::Usage(
             "Audio samples must be finite (no NaN or infinity)".to_string(),
         ));
@@ -741,6 +750,46 @@ mod tests {
             }
         }
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn all_finite_checks_across_64_sample_chunk_boundaries() {
+        assert!(all_finite(&[]));
+        for len in [0usize, 1, 63, 64, 65, 127, 128, 129, 192, 193] {
+            let samples = vec![0.25_f32; len];
+            assert!(all_finite(&samples), "len {len}");
+            for index in [0, len / 2, len.saturating_sub(1)] {
+                if len == 0 {
+                    continue;
+                }
+                for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                    let mut poisoned = samples.clone();
+                    poisoned[index] = bad;
+                    assert!(!all_finite(&poisoned), "len {len} index {index} {bad}");
+                }
+            }
+        }
+        let mut boundary = vec![0.0_f32; 129];
+        for index in [0, 63, 64, 65, 127, 128] {
+            for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                boundary[index] = bad;
+                assert!(!all_finite(&boundary), "index {index} {bad}");
+                boundary[index] = 0.0;
+            }
+        }
+    }
+
+    #[test]
+    fn wav_rejects_non_finite_samples_after_first_chunk() {
+        let mut samples = vec![0.25_f32; 130];
+        samples[64] = f32::NAN;
+        let err = wav_bytes(&samples, 1, 8000, Subtype::Pcm16).unwrap_err();
+        assert_eq!(err, "Audio samples must be finite (no NaN or infinity)");
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        let mut stream = WavStream::new(&mut cursor, 1, 8000, Subtype::Pcm16).unwrap();
+        let err = stream.append(&samples).unwrap_err();
+        assert_eq!(err.code(), "usage");
+        assert_eq!(stream.frames(), 0);
     }
 
     #[test]
