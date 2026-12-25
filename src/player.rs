@@ -221,13 +221,27 @@ impl Core {
         } else if let Some(consumer) = &mut self.consumer {
             let mut written = 0;
             while written < output.len() {
-                match consumer.pop() {
-                    Ok(sample) => {
-                        output[written] = T::from_sample(sample * volume);
-                        written += 1;
-                    }
-                    Err(_) => break,
+                let avail = consumer.slots().min(output.len() - written);
+                if avail == 0 {
+                    break;
                 }
+                let Ok(chunk) = consumer.read_chunk(avail) else {
+                    break;
+                };
+                let (first, second) = chunk.as_slices();
+                let mid = first.len();
+                for (slot, sample) in output[written..written + mid].iter_mut().zip(first) {
+                    *slot = T::from_sample(*sample * volume);
+                }
+                let after_first = written + mid;
+                for (slot, sample) in output[after_first..after_first + second.len()]
+                    .iter_mut()
+                    .zip(second)
+                {
+                    *slot = T::from_sample(*sample * volume);
+                }
+                written += mid + second.len();
+                chunk.commit_all();
             }
             written
         } else {
@@ -264,15 +278,14 @@ impl Core {
 
         // Starvation after audio has started is a real glitch; the very first
         // callbacks before the decoder delivers its first packet are not.
-        if written < output.len() && self.position > 0 {
-            if self
+        if written < output.len()
+            && self.position > 0
+            && self
                 .total
                 .map(|total| self.position < total)
                 .unwrap_or(true)
-            {
-                self.underruns += 1;
-            }
-            self.latency_ms = latency.map(|value| value.as_secs_f64() * 1000.0);
+        {
+            self.underruns += 1;
         }
     }
 }
@@ -402,6 +415,87 @@ where
     }
 }
 
+fn stream_resampler(
+    source_rate: u32,
+    rate: u32,
+    channels: usize,
+) -> Result<audio::Resampler, String> {
+    let resampler = audio::Resampler::new(source_rate, rate, channels);
+    if source_rate != rate && !resampler.is_active() {
+        return Err("Cannot create resampler for this playback stream".to_string());
+    }
+    Ok(resampler)
+}
+
+fn decoder_error_code(message: &str) -> &'static str {
+    if message.starts_with("Cannot open") {
+        "io"
+    } else if message.starts_with("Cannot create resampler")
+        || message.starts_with("Cannot resample")
+    {
+        "unsupported"
+    } else {
+        "format"
+    }
+}
+
+enum PushOutcome {
+    Done,
+    Retired,
+    Seek,
+}
+
+/// Copies as much of `samples` as currently fits into the ring, returning the
+/// number of samples written.
+fn push_ring_chunk(producer: &mut rtrb::Producer<f32>, samples: &[f32]) -> usize {
+    let avail = producer.slots().min(samples.len());
+    if avail == 0 {
+        return 0;
+    }
+    let Ok(mut chunk) = producer.write_chunk(avail) else {
+        return 0;
+    };
+    let (first, second) = chunk.as_mut_slices();
+    let mid = first.len();
+    first.copy_from_slice(&samples[..mid]);
+    second.copy_from_slice(&samples[mid..avail]);
+    chunk.commit_all();
+    avail
+}
+
+/// Pushes samples into the ring in batches, waiting only while the ring is
+/// full and stopping for a retired generation or a pending seek.
+fn push_ring(
+    producer: &mut rtrb::Producer<f32>,
+    mut samples: &[f32],
+    generation: &AtomicU64,
+    my_generation: u64,
+    core: &Mutex<Core>,
+) -> Result<PushOutcome, String> {
+    while !samples.is_empty() {
+        let written = push_ring_chunk(producer, samples);
+        if written > 0 {
+            samples = &samples[written..];
+            continue;
+        }
+        if generation.load(Ordering::Relaxed) != my_generation {
+            return Ok(PushOutcome::Retired);
+        }
+        // A paused device cannot drain a full ring. Seek must retire that
+        // ring instead of waiting for resume to make room.
+        if core
+            .lock()
+            .map_err(|_| "Player state poisoned")?
+            .seek_to
+            .is_some()
+        {
+            return Ok(PushOutcome::Seek);
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    Ok(PushOutcome::Done)
+}
+
 /// Reads packets from the file, converts them to the device layout, resamples,
 /// and pushes them into the ring buffer until the file ends or it is replaced.
 fn decode_stream(
@@ -413,7 +507,7 @@ fn decode_stream(
     channels: u16,
 ) -> Result<(), String> {
     let mut source = audio::Stream::open(&path)?;
-    let mut resampler = audio::Resampler::new(source.sample_rate, rate, channels as usize);
+    let mut resampler = stream_resampler(source.sample_rate, rate, channels as usize)?;
 
     let capacity = (rate as f64 * RING_SECONDS) as usize * channels as usize;
     let (mut producer, consumer) = rtrb::RingBuffer::<f32>::new(capacity);
@@ -464,7 +558,7 @@ fn decode_stream(
             };
             if let Some(next) = next {
                 source = audio::Stream::open(&next)?;
-                resampler = audio::Resampler::new(source.sample_rate, rate, channels as usize);
+                resampler = stream_resampler(source.sample_rate, rate, channels as usize)?;
                 skip = source.delay_frames();
                 let (new_producer, new_consumer) = rtrb::RingBuffer::<f32>::new(capacity);
                 producer = new_producer;
@@ -485,22 +579,11 @@ fn decode_stream(
         }
 
         let Some(chunk) = source.next_chunk(&mut skip)? else {
-            for sample in resampler.flush() {
-                while producer.push(sample).is_err() {
-                    if generation.load(Ordering::Relaxed) != my_generation {
-                        return Ok(());
-                    }
-                    if core
-                        .lock()
-                        .map_err(|_| "Player state poisoned")?
-                        .seek_to
-                        .is_some()
-                    {
-                        continue 'decode;
-                    }
-                    std::thread::sleep(Duration::from_millis(2));
-                }
-                pushed += 1;
+            let tail = resampler.flush();
+            match push_ring(&mut producer, &tail, &generation, my_generation, &core)? {
+                PushOutcome::Done => pushed += tail.len(),
+                PushOutcome::Retired => return Ok(()),
+                PushOutcome::Seek => continue 'decode,
             }
             let mut core = core.lock().map_err(|_| "Player state poisoned")?;
             if core.seek_to.is_some() {
@@ -516,24 +599,11 @@ fn decode_stream(
         };
 
         let converted = convert_channels(&chunk, source.channels, channels);
-        for sample in resampler.process(&converted) {
-            while producer.push(sample).is_err() {
-                if generation.load(Ordering::Relaxed) != my_generation {
-                    return Ok(());
-                }
-                // A paused device cannot drain a full ring. Seek must retire
-                // that ring instead of waiting for resume to make room.
-                if core
-                    .lock()
-                    .map_err(|_| "Player state poisoned")?
-                    .seek_to
-                    .is_some()
-                {
-                    continue 'decode;
-                }
-                std::thread::sleep(Duration::from_millis(2));
-            }
-            pushed += 1;
+        let resampled = resampler.process(&converted);
+        match push_ring(&mut producer, &resampled, &generation, my_generation, &core)? {
+            PushOutcome::Done => pushed += resampled.len(),
+            PushOutcome::Retired => return Ok(()),
+            PushOutcome::Seek => continue 'decode,
         }
     }
 }
@@ -594,13 +664,14 @@ impl Player {
     }
 
     /// Stream a file. Returns immediately; audio is decoded as it plays.
-    pub(crate) fn play_file(&mut self, _py: Python<'_>, path: std::path::PathBuf) -> PyResult<()> {
+    pub(crate) fn play_file(&mut self, py: Python<'_>, path: std::path::PathBuf) -> PyResult<()> {
         let path = crate::path_string(path)?;
         // Fail before stopping the current track: an unreadable or unprobeable
         // path should not silently replace working playback with an error.
-        let duration = crate::audio::duration_seconds(&path).map_err(crate::error)?;
-        self.feed_producer = None;
-        self.stop();
+        let duration = py
+            .detach(|| crate::audio::duration_seconds(&path))
+            .map_err(crate::error)?;
+        self.stop_detached(py);
         let generation = self
             .generation
             .fetch_add(1, Ordering::Relaxed)
@@ -639,11 +710,7 @@ impl Player {
                 if let Err(message) = &result {
                     if let Ok(mut core) = failure_slot.lock() {
                         core.error = Some(message.clone());
-                        core.error_code = if message.starts_with("Cannot open") {
-                            "io"
-                        } else {
-                            "format"
-                        };
+                        core.error_code = decoder_error_code(message);
                         core.playing = false;
                     }
                 }
@@ -672,7 +739,22 @@ impl Player {
                 ))
             }
         };
-        self.play_samples(samples, channels, sample_rate)
+        let py = array.py();
+        let device_rate = self.output.rate();
+        let device_channels = self.output.channels() as u16;
+        let ready = py
+            .detach(move || {
+                prepare_playback_samples(
+                    samples,
+                    channels,
+                    sample_rate,
+                    device_rate,
+                    device_channels,
+                )
+            })
+            .map_err(|(code, message)| error_with(code, message))?;
+        self.stop_detached(py);
+        self.install_samples(ready)
     }
 
     pub(crate) fn play_samples(
@@ -681,36 +763,16 @@ impl Player {
         src_channels: u16,
         sample_rate: u32,
     ) -> PyResult<()> {
-        validate_samples(&samples, src_channels, sample_rate)
-            .map_err(|message| error_with("usage", message.into()))?;
-        let channels = self.output.channels() as u16;
-        let ready = if sample_rate == self.output.rate() && src_channels == channels {
-            samples
-        } else {
-            let folded = convert_channels(&samples, src_channels, channels);
-            resample_all(&folded, sample_rate, self.output.rate(), channels as usize)
-                .map_err(|message| error_with("unsupported", message))?
-        };
-        let total = ready.len();
-
-        self.feed_producer = None;
-        self.stop();
-        let mut core = self.lock()?;
-        core.memory = Some(Arc::new(ready));
-        core.consumer = None;
-        core.position = 0;
-        core.base = 0;
-        core.duration = Some(total as f64 / channels as f64 / self.output.rate() as f64);
-        core.total = Some(total);
-        core.finished = false;
-        core.error = None;
-        core.error_code = "format";
-        core.drain = Duration::ZERO;
-        core.seek_to = None;
-        core.underruns = 0;
-        core.end_of_stream = false;
-        core.playing = true;
-        Ok(())
+        let ready = prepare_playback_samples(
+            samples,
+            src_channels,
+            sample_rate,
+            self.output.rate(),
+            self.output.channels() as u16,
+        )
+        .map_err(|(code, message)| error_with(code, message))?;
+        self.stop_inner();
+        self.install_samples(ready)
     }
 
     /// Append a path to the queue. When the current track ends, the next one
@@ -744,7 +806,7 @@ impl Player {
     }
 
     /// Start a fed stream: samples arrive through `feed()` instead of a file.
-    fn begin_feed(&mut self, sample_rate: u32) -> PyResult<()> {
+    fn begin_feed(&mut self, py: Python<'_>, sample_rate: u32) -> PyResult<()> {
         validate_sample_rate(sample_rate).map_err(|message| error_with("usage", message.into()))?;
         let channels = self.output.channels() as u16;
         let resampler = if sample_rate != self.output.rate() {
@@ -760,7 +822,7 @@ impl Player {
         } else {
             None
         };
-        self.stop();
+        self.stop_detached(py);
         let capacity = (self.output.rate() as f64 * RING_SECONDS) as usize * channels as usize;
         let (producer, consumer) = rtrb::RingBuffer::<f32>::new(capacity);
         {
@@ -798,10 +860,14 @@ impl Player {
         validate_samples(&samples, channels, self.feed_rate)
             .map_err(|message| error_with("usage", message.into()))?;
         let device_channels = self.output.channels() as u16;
-        let mut ready = convert_channels(&samples, channels, device_channels);
-        if let Some(resampler) = &mut self.feed_resampler {
-            ready = resampler.process(&ready);
-        }
+        let resampler = self.feed_resampler.as_mut();
+        let ready = py.detach(move || {
+            let folded = convert_channels(&samples, channels, device_channels);
+            match resampler {
+                Some(resampler) => resampler.process(&folded),
+                None => folded,
+            }
+        });
 
         self.push_feed(py, &ready)
     }
@@ -822,7 +888,7 @@ impl Player {
 
         // Drain the streaming resampler's filter tail before closing the ring.
         if let Some(mut resampler) = self.feed_resampler.take() {
-            let tail = resampler.flush();
+            let tail = py.detach(move || resampler.flush());
             if !tail.is_empty() {
                 self.push_feed(py, &tail)?;
             }
@@ -859,29 +925,8 @@ impl Player {
     }
 
     /// Stop and rewind to the start.
-    fn stop(&mut self) {
-        // Retire the decoder thread of the current track, if any.
-        self.feed_producer = None;
-        self.feed_resampler = None;
-        self.generation.fetch_add(1, Ordering::Relaxed);
-        if let Some(handle) = self.thread.take() {
-            let _ = handle.join();
-        }
-        if let Ok(mut core) = self.core.lock() {
-            core.playing = false;
-            core.finished = false;
-            core.paused = false;
-            core.position = 0;
-            core.consumer = None;
-            core.memory = None;
-            core.total = None;
-            core.seek_to = None;
-            core.duration = None;
-            core.queue.clear();
-            core.end_of_stream = false;
-            core.drain = Duration::ZERO;
-            core.current_path = None;
-        }
+    fn stop(&mut self, py: Python<'_>) {
+        self.stop_detached(py);
     }
 
     /// Jump to `seconds`. Works for both streamed files and arrays.
@@ -970,18 +1015,18 @@ impl Player {
 
     fn __exit__<'py>(
         &mut self,
-        _py: Python<'py>,
+        py: Python<'py>,
         _ty: Bound<'py, PyAny>,
         _v: Bound<'py, PyAny>,
         _tb: Bound<'py, PyAny>,
     ) {
-        self.stop();
+        self.stop_detached(py);
     }
 }
 
 impl Drop for Player {
     fn drop(&mut self) {
-        self.stop();
+        self.stop_inner();
         if let Some(stream) = self.stream.take() {
             drop(stream);
         }
@@ -989,6 +1034,70 @@ impl Drop for Player {
 }
 
 impl Player {
+    fn stop_inner(&mut self) {
+        // Retire the decoder thread of the current track, if any.
+        self.retire_decoder();
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+        self.reset_core();
+    }
+
+    fn stop_detached(&mut self, py: Python<'_>) {
+        self.retire_decoder();
+        if let Some(handle) = self.thread.take() {
+            py.detach(move || {
+                let _ = handle.join();
+            });
+        }
+        self.reset_core();
+    }
+
+    fn retire_decoder(&mut self) {
+        self.feed_producer = None;
+        self.feed_resampler = None;
+        self.generation.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn reset_core(&mut self) {
+        if let Ok(mut core) = self.core.lock() {
+            core.playing = false;
+            core.finished = false;
+            core.paused = false;
+            core.position = 0;
+            core.consumer = None;
+            core.memory = None;
+            core.total = None;
+            core.seek_to = None;
+            core.duration = None;
+            core.queue.clear();
+            core.end_of_stream = false;
+            core.drain = Duration::ZERO;
+            core.current_path = None;
+        }
+    }
+
+    fn install_samples(&mut self, ready: Vec<f32>) -> PyResult<()> {
+        let total = ready.len();
+        let channels = self.output.channels() as u16;
+        let mut core = self.lock()?;
+        core.memory = Some(Arc::new(ready));
+        core.consumer = None;
+        core.position = 0;
+        core.base = 0;
+        core.duration = Some(total as f64 / channels as f64 / self.output.rate() as f64);
+        core.total = Some(total);
+        core.finished = false;
+        core.error = None;
+        core.error_code = "format";
+        core.drain = Duration::ZERO;
+        core.seek_to = None;
+        core.underruns = 0;
+        core.end_of_stream = false;
+        core.playing = true;
+        Ok(())
+    }
+
     fn push_feed(&mut self, py: Python<'_>, samples: &[f32]) -> PyResult<()> {
         let device_failed = self.lock()?.device_failed.clone();
         let producer = match &mut self.feed_producer {
@@ -1046,6 +1155,23 @@ fn validate_samples(samples: &[f32], channels: u16, sample_rate: u32) -> Result<
     Ok(())
 }
 
+fn prepare_playback_samples(
+    samples: Vec<f32>,
+    src_channels: u16,
+    sample_rate: u32,
+    device_rate: u32,
+    device_channels: u16,
+) -> Result<Vec<f32>, (&'static str, String)> {
+    validate_samples(&samples, src_channels, sample_rate)
+        .map_err(|message| ("usage", message.to_string()))?;
+    if sample_rate == device_rate && src_channels == device_channels {
+        return Ok(samples);
+    }
+    let folded = convert_channels(&samples, src_channels, device_channels);
+    resample_all(&folded, sample_rate, device_rate, device_channels as usize)
+        .map_err(|message| ("unsupported", message))
+}
+
 /// Ring backpressure is independent of Python and can be tested without a device.
 fn feed_samples(
     producer: &mut rtrb::Producer<f32>,
@@ -1053,17 +1179,20 @@ fn feed_samples(
     stall: Duration,
     device_failed: &AtomicBool,
 ) -> Result<(), &'static str> {
-    for &sample in samples {
+    let mut remaining = samples;
+    while !remaining.is_empty() {
         if device_failed.load(Ordering::Relaxed) {
             return Err("Output stream failed; create a new Player");
         }
-        if producer.push(sample).is_ok() {
+        let written = push_ring_chunk(producer, remaining);
+        if written > 0 {
+            remaining = &remaining[written..];
             continue;
         }
         // Only time a full ring. A large feed can take arbitrarily long while
         // the callback is making progress; the GIL stays released throughout.
         let blocked_since = Instant::now();
-        while producer.push(sample).is_err() {
+        loop {
             if device_failed.load(Ordering::Relaxed) {
                 return Err("Output stream failed; create a new Player");
             }
@@ -1071,6 +1200,11 @@ fn feed_samples(
                 return Err("feed() could not drain: is playback paused?");
             }
             std::thread::sleep(Duration::from_millis(2));
+            let written = push_ring_chunk(producer, remaining);
+            if written > 0 {
+                remaining = &remaining[written..];
+                break;
+            }
         }
     }
     Ok(())
@@ -1801,5 +1935,158 @@ mod tests {
             !handed_over,
             "explicit pause after final callback must preserve queue"
         );
+    }
+
+    #[test]
+    fn core_fill_reads_wrapped_ring_chunks_in_batches_with_volume() {
+        let (mut producer, mut consumer) = rtrb::RingBuffer::<f32>::new(8);
+        for sample in 1..=6 {
+            producer.push(sample as f32).unwrap();
+        }
+        for _ in 0..4 {
+            consumer.pop().unwrap();
+        }
+        for sample in 7..=12 {
+            producer.push(sample as f32).unwrap();
+        }
+        let mut core = Core::new(1, 1000);
+        core.volume = 0.5;
+        core.consumer = Some(consumer);
+        core.playing = true;
+
+        let mut output = [0.0f32; 8];
+        core.fill(&mut output, Some(Duration::ZERO));
+        assert_eq!(output, [2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0]);
+        assert_eq!(core.position, 8);
+        assert!(core.consumer.as_ref().unwrap().is_empty());
+
+        for sample in 20..24 {
+            producer.push(sample as f32).unwrap();
+        }
+        assert_eq!(core.consumer.as_mut().unwrap().pop(), Ok(20.0));
+        for sample in 24..29 {
+            producer.push(sample as f32).unwrap();
+        }
+        let mut output = [0.0f32; 6];
+        core.fill(&mut output, Some(Duration::ZERO));
+        assert_eq!(output, [10.5, 11.0, 11.5, 12.0, 12.5, 13.0]);
+        assert_eq!(core.position, 14);
+        assert_eq!(core.consumer.as_ref().unwrap().slots(), 2);
+        assert_eq!(core.consumer.as_ref().unwrap().peek(), Ok(&27.0));
+    }
+
+    #[test]
+    fn underrun_without_latency_keeps_the_last_measured_latency() {
+        let mut core = Core::new(1, 48_000);
+        let (mut producer, consumer) = rtrb::RingBuffer::<f32>::new(4);
+        producer.push(0.5).unwrap();
+        core.consumer = Some(consumer);
+        core.playing = true;
+
+        let mut output = [0.0f32; 4];
+        core.fill(&mut output, Some(Duration::from_millis(12)));
+        assert_eq!(core.latency_ms, Some(12.0));
+        assert_eq!(core.underruns, 1);
+
+        core.fill(&mut output, None);
+        assert_eq!(core.underruns, 2);
+        assert_eq!(core.latency_ms, Some(12.0));
+    }
+
+    #[test]
+    fn feed_samples_writes_batches_across_ring_wrap_around() {
+        let (mut producer, mut consumer) = rtrb::RingBuffer::<f32>::new(8);
+        for sample in 1..=6 {
+            producer.push(sample as f32).unwrap();
+        }
+        for _ in 0..4 {
+            consumer.pop().unwrap();
+        }
+        let samples = [10.0, 11.0, 12.0, 13.0, 14.0, 15.0];
+        assert_eq!(
+            feed_samples(
+                &mut producer,
+                &samples,
+                Duration::from_millis(50),
+                &AtomicBool::new(false)
+            ),
+            Ok(())
+        );
+        let mut received = Vec::new();
+        while let Ok(sample) = consumer.pop() {
+            received.push(sample);
+        }
+        assert_eq!(received, [5.0, 6.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0]);
+    }
+
+    #[test]
+    fn feed_samples_times_out_after_filling_available_space() {
+        let (mut producer, mut consumer) = rtrb::RingBuffer::<f32>::new(4);
+        assert_eq!(
+            feed_samples(
+                &mut producer,
+                &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+                Duration::from_millis(20),
+                &AtomicBool::new(false),
+            ),
+            Err("feed() could not drain: is playback paused?")
+        );
+        let mut buffered = Vec::new();
+        while let Ok(sample) = consumer.pop() {
+            buffered.push(sample);
+        }
+        assert_eq!(buffered, [1.0, 2.0, 3.0, 4.0]);
+    }
+
+    #[test]
+    fn device_failure_stops_a_partially_written_batch() {
+        let (mut producer, mut consumer) = rtrb::RingBuffer::<f32>::new(4);
+        for sample in [1.0, 2.0] {
+            producer.push(sample).unwrap();
+        }
+        let failed = Arc::new(AtomicBool::new(false));
+        let signal = failed.clone();
+        let callback = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(10));
+            signal.store(true, Ordering::Relaxed);
+        });
+        assert_eq!(
+            feed_samples(
+                &mut producer,
+                &[3.0, 4.0, 5.0, 6.0],
+                Duration::from_secs(5),
+                &failed,
+            ),
+            Err("Output stream failed; create a new Player")
+        );
+        callback.join().unwrap();
+        let mut buffered = Vec::new();
+        while let Ok(sample) = consumer.pop() {
+            buffered.push(sample);
+        }
+        assert_eq!(buffered, [1.0, 2.0, 3.0, 4.0]);
+    }
+
+    #[test]
+    fn decoder_error_codes_classify_resampler_failures_as_unsupported() {
+        assert_eq!(
+            decoder_error_code("Cannot open missing.wav: not found"),
+            "io"
+        );
+        assert_eq!(
+            decoder_error_code("Cannot create resampler for this playback stream"),
+            "unsupported"
+        );
+        assert_eq!(decoder_error_code("Cannot resample to 0 Hz"), "unsupported");
+        assert_eq!(decoder_error_code("Unsupported codec"), "format");
+    }
+
+    #[test]
+    fn invalid_stream_resampler_is_rejected_instead_of_playing_unfiltered() {
+        assert_eq!(
+            stream_resampler(0, 48_000, 2).err(),
+            Some("Cannot create resampler for this playback stream".to_string())
+        );
+        assert!(stream_resampler(48_000, 48_000, 2).is_ok());
     }
 }
