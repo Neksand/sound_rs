@@ -60,7 +60,7 @@ fn handle_line(line: &str) -> Option<Value> {
                     "protocolVersion": requested,
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": "Use audio_info for metadata (rate, channels, duration, frames, codec, bit depth), audio_levels for streaming peak and RMS levels, convert to write WAV files (optionally resampled or mono), and edit_audio to trim, gain, fade, and normalize into WAV. Paths are local; no audio device is opened."
+                    "instructions": "Use audio_info for metadata (rate, channels, duration, frames, codec, bit depth), audio_levels for peak, RMS, dB and ITU-R BS.1770 LUFS levels, convert to write WAV, FLAC or AIFF files (optionally resampled or mono), edit_audio to trim, gain, fade, peak-normalize or LUFS-normalize into WAV, FLAC or AIFF, and mix_audio to mix two or more files with optional per-input gains and peak normalization. Paths are local; no audio device is opened."
                 }),
             ))
         }
@@ -99,7 +99,7 @@ fn tools() -> Value {
         },
         {
             "name": "audio_levels",
-            "description": "Measure peak, RMS and decibel levels across an audio file in a single streaming pass with bounded memory.",
+            "description": "Measure peak, RMS, decibel and ITU-R BS.1770-4 integrated LUFS levels across an audio file in a single pass. Files below 8000 Hz, silence and empty audio report lufs as null.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -111,12 +111,12 @@ fn tools() -> Value {
         },
         {
             "name": "convert",
-            "description": "Decode any supported audio file and write a WAV file, optionally resampling and/or downmixing to mono.",
+            "description": "Decode any supported audio file and write a WAV, FLAC or AIFF file (by output extension), optionally resampling and/or downmixing to mono. FLAC accepts pcm16 and pcm24 only.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "input": {"type": "string", "description": "Local input path"},
-                    "output": {"type": "string", "description": "Destination .wav path"},
+                    "output": {"type": "string", "description": "Destination .wav, .flac or .aiff path"},
                     "subtype": {
                         "type": "string",
                         "enum": ["pcm16", "pcm24", "float32"],
@@ -139,12 +139,12 @@ fn tools() -> Value {
         },
         {
             "name": "edit_audio",
-            "description": "Decode an audio file, apply edit operations in the fixed order trim -> gain (dB) -> linear fade -> normalize, and write a WAV file. Times are seconds; returns a JSON summary with frames, duration_seconds, peak and rms.",
+            "description": "Decode an audio file, apply edit operations in the fixed order trim -> gain (dB) -> linear fade -> normalize -> normalize_lufs, and write a WAV, FLAC or AIFF file (by output extension). Times are seconds; returns a JSON summary with frames, duration_seconds, peak and rms.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "input": {"type": "string", "description": "Local input path"},
-                    "output": {"type": "string", "description": "Destination .wav path"},
+                    "output": {"type": "string", "description": "Destination .wav, .flac or .aiff path"},
                     "subtype": {
                         "type": "string",
                         "enum": ["pcm16", "pcm24", "float32"],
@@ -155,9 +155,43 @@ fn tools() -> Value {
                     "gain_db": {"type": "number", "description": "Amplitude gain in dB: 10 ** (db / 20)"},
                     "fade_in_seconds": {"type": "number", "minimum": 0, "default": 0, "description": "Linear fade-in length in seconds"},
                     "fade_out_seconds": {"type": "number", "minimum": 0, "default": 0, "description": "Linear fade-out length in seconds"},
-                    "normalize_peak": {"type": "number", "exclusiveMinimum": 0, "description": "Linear target peak amplitude, e.g. 0.9"}
+                    "normalize_peak": {"type": "number", "exclusiveMinimum": 0, "description": "Linear target peak amplitude, e.g. 0.9"},
+                    "normalize_lufs": {"type": "number", "minimum": -100, "maximum": 0, "description": "Integrated loudness target in LUFS (-100..0), applied after peak normalize"}
                 },
                 "required": ["input", "output"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "mix_audio",
+            "description": "Decode two or more audio files, resample mismatched sample rates to the first input's rate, mix with optional per-input gains (dB) and optional peak normalization, and write a WAV, FLAC or AIFF file (by output extension). FLAC accepts pcm16 and pcm24 only; returns a JSON summary.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "inputs": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "minItems": 2,
+                        "description": "Input audio file paths in mix order"
+                    },
+                    "output": {"type": "string", "description": "Destination .wav, .flac or .aiff path"},
+                    "gains_db": {
+                        "type": "array",
+                        "items": {"type": "number"},
+                        "description": "Optional per-input gain in dB; length must match inputs"
+                    },
+                    "normalize": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Normalize the mixed output peak to 1.0"
+                    },
+                    "subtype": {
+                        "type": "string",
+                        "enum": ["pcm16", "pcm24", "float32"],
+                        "default": "pcm16"
+                    }
+                },
+                "required": ["inputs", "output"],
                 "additionalProperties": false
             }
         }
@@ -215,7 +249,9 @@ fn allowed_arguments(name: &str) -> Option<&'static [&'static str]> {
             "fade_in_seconds",
             "fade_out_seconds",
             "normalize_peak",
+            "normalize_lufs",
         ]),
+        "mix_audio" => Some(&["inputs", "output", "gains_db", "normalize", "subtype"]),
         _ => None,
     }
 }
@@ -279,7 +315,8 @@ fn call_tool(id: Option<Value>, request: &Value) -> Value {
                         "peak": levels.peak,
                         "rms": levels.rms,
                         "peak_db": levels.peak_db,
-                        "rms_db": levels.rms_db
+                        "rms_db": levels.rms_db,
+                        "lufs": levels.lufs
                     })
                     .to_string(),
                 ),
@@ -347,51 +384,106 @@ fn call_tool(id: Option<Value>, request: &Value) -> Value {
                 Ok(options) => options,
                 Err(message) => return tool_error(id, &message),
             };
-            if let Err(message) = crate::cli::validate_wav_output(output) {
-                return tool_error(id, &message);
-            }
-            let mut audio = match crate::audio::decode(input) {
-                Ok(audio) => audio,
-                Err(message) => return tool_error(id, &message),
-            };
-            let summary = match crate::edit::apply_options(
-                &mut audio.samples,
-                audio.channels,
-                audio.sample_rate,
-                &options,
-            ) {
-                Ok(summary) => summary,
-                Err(message) => return tool_error(id, &message),
-            };
-            match crate::writer::write(
-                output,
-                &audio.samples,
-                audio.channels,
-                audio.sample_rate,
-                format,
-            ) {
-                Ok(()) => {
-                    let bytes = std::fs::metadata(output)
-                        .map(|meta| meta.len())
-                        .unwrap_or(0);
-                    tool_text(
-                        id,
-                        &json!({
-                            "input": input,
-                            "output": output,
-                            "subtype": format.name(),
-                            "sample_rate": audio.sample_rate,
-                            "channels": audio.channels,
-                            "frames": summary.frames,
-                            "duration_seconds": summary.duration_seconds,
-                            "peak": summary.peak,
-                            "rms": summary.rms,
-                            "bytes": bytes
-                        })
-                        .to_string(),
-                    )
+            let normalize_lufs = match optional_number(args, "normalize_lufs") {
+                Ok(Some(value)) if !value.is_finite() || !(-100.0..=0.0).contains(&value) => {
+                    return tool_error(id, "'normalize_lufs' must be finite and between -100 and 0")
                 }
-                Err(error) => tool_error(id, &error.to_string()),
+                Ok(value) => value,
+                Err(message) => return tool_error(id, &message),
+            };
+            match crate::cli::edit_file(input, output, format, &options, normalize_lufs) {
+                Ok(result) => tool_text(
+                    id,
+                    &json!({
+                        "input": input,
+                        "output": output,
+                        "subtype": format.name(),
+                        "sample_rate": result.sample_rate,
+                        "channels": result.channels,
+                        "frames": result.frames,
+                        "duration_seconds": result.duration_seconds,
+                        "peak": result.peak,
+                        "rms": result.rms,
+                        "bytes": result.bytes
+                    })
+                    .to_string(),
+                ),
+                Err(message) => tool_error(id, &message),
+            }
+        }
+        "mix_audio" => {
+            let inputs = match args.get("inputs") {
+                Some(Value::Array(items)) if items.len() >= 2 => {
+                    let mut paths = Vec::with_capacity(items.len());
+                    for item in items {
+                        let Some(path) = item.as_str() else {
+                            return tool_error(id, "'inputs' must contain only strings");
+                        };
+                        paths.push(path.to_string());
+                    }
+                    paths
+                }
+                Some(Value::Array(_)) => {
+                    return tool_error(id, "'inputs' must contain at least 2 file paths")
+                }
+                _ => return tool_error(id, "'inputs' must be an array of strings"),
+            };
+            let Some(output) = args.get("output").and_then(Value::as_str) else {
+                return tool_error(id, "mix_audio requires a string 'output'");
+            };
+            let format = match parse_subtype(args) {
+                Ok(format) => format,
+                Err(message) => return tool_error(id, &message),
+            };
+            let normalize = match optional_bool(args, "normalize") {
+                Ok(normalize) => normalize.unwrap_or(false),
+                Err(message) => return tool_error(id, &message),
+            };
+            let gains_db = match args.get("gains_db") {
+                None | Some(Value::Null) => vec![0.0; inputs.len()],
+                Some(Value::Array(values)) => {
+                    if values.len() != inputs.len() {
+                        return tool_error(
+                            id,
+                            &format!(
+                                "'gains_db' must have the same length as 'inputs' ({} != {})",
+                                values.len(),
+                                inputs.len()
+                            ),
+                        );
+                    }
+                    let mut gains = Vec::with_capacity(values.len());
+                    for value in values {
+                        let Some(gain) = value.as_f64() else {
+                            return tool_error(id, "'gains_db' must contain only numbers");
+                        };
+                        if !gain.is_finite() {
+                            return tool_error(id, "'gains_db' values must be finite");
+                        }
+                        gains.push(gain);
+                    }
+                    gains
+                }
+                Some(_) => return tool_error(id, "'gains_db' must be an array of numbers"),
+            };
+            match crate::cli::mix_files(output, &inputs, &gains_db, normalize, format) {
+                Ok(summary) => tool_text(
+                    id,
+                    &json!({
+                        "output": output,
+                        "inputs": inputs,
+                        "subtype": format.name(),
+                        "sample_rate": summary.sample_rate,
+                        "channels": summary.channels,
+                        "frames": summary.frames,
+                        "duration_seconds": summary.duration_seconds,
+                        "peak": summary.peak,
+                        "rms": summary.rms,
+                        "bytes": summary.bytes
+                    })
+                    .to_string(),
+                ),
+                Err(message) => tool_error(id, &message),
             }
         }
         _ => tool_error(id, &format!("Unknown tool '{name}'")),
@@ -448,13 +540,19 @@ mod tests {
         assert_eq!(response["result"]["capabilities"]["tools"], json!({}));
         assert_eq!(response["result"]["serverInfo"]["name"], "sound_rs");
         let instructions = response["result"]["instructions"].as_str().unwrap();
-        for name in ["audio_info", "audio_levels", "convert", "edit_audio"] {
+        for name in [
+            "audio_info",
+            "audio_levels",
+            "convert",
+            "edit_audio",
+            "mix_audio",
+        ] {
             assert!(instructions.contains(name), "{instructions}");
         }
     }
 
     #[test]
-    fn tools_list_contains_info_levels_convert_and_edit() {
+    fn tools_list_contains_all_tools() {
         let response = handle_line(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).unwrap();
         let tools = response["result"]["tools"].as_array().unwrap();
         let names: Vec<_> = tools
@@ -463,7 +561,13 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["audio_info", "audio_levels", "convert", "edit_audio"]
+            [
+                "audio_info",
+                "audio_levels",
+                "convert",
+                "edit_audio",
+                "mix_audio"
+            ]
         );
         let levels = tools
             .iter()
@@ -482,6 +586,30 @@ mod tests {
             convert["inputSchema"]["properties"]["mono"]["type"],
             "boolean"
         );
+        let edit = tools
+            .iter()
+            .find(|tool| tool["name"] == "edit_audio")
+            .unwrap();
+        assert_eq!(
+            edit["inputSchema"]["properties"]["normalize_lufs"]["type"],
+            "number"
+        );
+        let mix = tools
+            .iter()
+            .find(|tool| tool["name"] == "mix_audio")
+            .unwrap();
+        assert_eq!(mix["inputSchema"]["properties"]["inputs"]["type"], "array");
+        assert_eq!(mix["inputSchema"]["properties"]["inputs"]["minItems"], 2);
+        assert_eq!(
+            mix["inputSchema"]["properties"]["gains_db"]["type"],
+            "array"
+        );
+        assert_eq!(
+            mix["inputSchema"]["properties"]["normalize"]["type"],
+            "boolean"
+        );
+        assert_eq!(mix["inputSchema"]["required"], json!(["inputs", "output"]));
+        assert_eq!(mix["inputSchema"]["additionalProperties"], false);
     }
 
     #[test]
@@ -581,6 +709,10 @@ mod tests {
         assert!((levels["rms"].as_f64().unwrap() - rms).abs() < 1e-12);
         assert!((levels["peak_db"].as_f64().unwrap() - 20.0 * peak.log10()).abs() < 1e-9);
         assert!((levels["rms_db"].as_f64().unwrap() - 20.0 * rms.log10()).abs() < 1e-9);
+        let expected_lufs =
+            crate::dsp::lufs(&audio.samples, audio.channels as usize, audio.sample_rate).unwrap();
+        assert!(expected_lufs.is_finite());
+        assert!((levels["lufs"].as_f64().unwrap() - expected_lufs).abs() < 1e-12);
     }
 
     #[test]
@@ -703,10 +835,354 @@ mod tests {
             let response = handle_line(&request.to_string()).unwrap();
             assert_eq!(response["result"]["isError"], true, "{name}");
             let text = response["result"]["content"][0]["text"].as_str().unwrap();
-            assert!(text.contains("Only .wav"), "{name}: {text}");
+            assert!(text.contains("Unsupported output format"), "{name}: {text}");
             assert!(!text.contains("Cannot open"), "{name}: {text}");
         }
         assert!(!output.exists());
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn convert_and_edit_write_flac_and_aiff_and_normalize_lufs() {
+        let directory = temp_dir("formats");
+        let flac = directory.join("converted.flac");
+        let request = json!({
+            "jsonrpc": "2.0", "id": 12, "method": "tools/call",
+            "params": {"name": "convert", "arguments": {
+                "input": fixture("tone.wav"), "output": flac, "subtype": "pcm24"
+            }}
+        });
+        let response = handle_line(&request.to_string()).unwrap();
+        assert_eq!(response["result"]["isError"], false);
+        let summary: Value =
+            serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(summary["subtype"], "pcm24");
+        assert_eq!(summary["bytes"], std::fs::metadata(&flac).unwrap().len());
+        let audio = crate::audio::decode(flac.to_str().unwrap()).unwrap();
+        assert_eq!((audio.sample_rate, audio.channels), (44_100, 2));
+        assert_eq!(
+            audio.samples.len() as u64,
+            summary["frames"].as_u64().unwrap() * 2
+        );
+
+        let aiff = directory.join("converted.aiff");
+        let request = json!({
+            "jsonrpc": "2.0", "id": 13, "method": "tools/call",
+            "params": {"name": "convert", "arguments": {
+                "input": fixture("tone.wav"), "output": aiff, "subtype": "float32"
+            }}
+        });
+        let response = handle_line(&request.to_string()).unwrap();
+        assert_eq!(response["result"]["isError"], false);
+        let decoded = crate::audio::decode(aiff.to_str().unwrap()).unwrap();
+        assert_eq!((decoded.sample_rate, decoded.channels), (44_100, 2));
+        assert_eq!(decoded.samples.len(), 11_025 * 2);
+
+        let edited_flac = directory.join("edited.flac");
+        let request = json!({
+            "jsonrpc": "2.0", "id": 14, "method": "tools/call",
+            "params": {"name": "edit_audio", "arguments": {
+                "input": fixture("tone.wav"),
+                "output": edited_flac,
+                "subtype": "pcm24",
+                "normalize_lufs": -20.0
+            }}
+        });
+        let response = handle_line(&request.to_string()).unwrap();
+        assert_eq!(response["result"]["isError"], false);
+        let summary: Value =
+            serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(summary["frames"], 11_025);
+        assert_eq!(summary["sample_rate"], 44_100);
+        assert_eq!(summary["channels"], 2);
+        assert_eq!(
+            summary["bytes"],
+            std::fs::metadata(&edited_flac).unwrap().len()
+        );
+        let decoded = crate::audio::decode(edited_flac.to_str().unwrap()).unwrap();
+        let loudness = crate::dsp::lufs(&decoded.samples, 2, 44_100).unwrap();
+        assert!((loudness + 20.0).abs() < 0.05, "{loudness}");
+        assert!(
+            (summary["peak"].as_f64().unwrap() - crate::edit::peak(&decoded.samples).unwrap())
+                .abs()
+                < 1e-4
+        );
+        assert!(
+            (summary["rms"].as_f64().unwrap() - crate::edit::rms(&decoded.samples).unwrap()).abs()
+                < 1e-4
+        );
+
+        let edited_aiff = directory.join("edited.aiff");
+        let request = json!({
+            "jsonrpc": "2.0", "id": 15, "method": "tools/call",
+            "params": {"name": "edit_audio", "arguments": {
+                "input": fixture("tone.wav"),
+                "output": edited_aiff,
+                "subtype": "float32",
+                "start_seconds": 0.05,
+                "end_seconds": 0.15,
+                "gain_db": -3.0
+            }}
+        });
+        let response = handle_line(&request.to_string()).unwrap();
+        assert_eq!(response["result"]["isError"], false);
+        let summary: Value =
+            serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(summary["frames"], 4_410);
+        let decoded = crate::audio::decode(edited_aiff.to_str().unwrap()).unwrap();
+        assert_eq!(decoded.samples.len(), 4_410 * 2);
+
+        let bad_flac = directory.join("bad.flac");
+        for (name, arguments) in [
+            (
+                "convert",
+                json!({"input": directory.join("missing.wav"), "output": bad_flac, "subtype": "float32"}),
+            ),
+            (
+                "edit_audio",
+                json!({"input": directory.join("missing.wav"), "output": bad_flac, "subtype": "float32"}),
+            ),
+            (
+                "mix_audio",
+                json!({
+                    "inputs": [directory.join("missing1.wav"), directory.join("missing2.wav")],
+                    "output": bad_flac,
+                    "subtype": "float32"
+                }),
+            ),
+        ] {
+            let request = json!({
+                "jsonrpc": "2.0", "id": 16, "method": "tools/call",
+                "params": {"name": name, "arguments": arguments}
+            });
+            let response = handle_line(&request.to_string()).unwrap();
+            assert_eq!(response["result"]["isError"], true, "{name}");
+            let text = response["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(text.contains("FLAC"), "{name}: {text}");
+            assert!(!text.contains("Cannot open"), "{name}: {text}");
+        }
+        assert!(!bad_flac.exists());
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn mix_audio_resamples_mixes_and_validates_arguments() {
+        let directory = temp_dir("mix_audio");
+        let mono = directory.join("mono.wav");
+        let mono_samples: Vec<f32> = (0..5_513)
+            .map(|index| (index as f32 * 0.05).sin() * 0.25)
+            .collect();
+        crate::writer::write(
+            mono.to_str().unwrap(),
+            &mono_samples,
+            1,
+            22_050,
+            crate::writer::Subtype::Pcm16,
+        )
+        .unwrap();
+        let output = directory.join("mix.flac");
+        let request = json!({
+            "jsonrpc": "2.0", "id": 17, "method": "tools/call",
+            "params": {"name": "mix_audio", "arguments": {
+                "inputs": [fixture("tone.wav"), mono],
+                "output": output,
+                "gains_db": [-6.0, 0.0],
+                "normalize": true,
+                "subtype": "pcm24"
+            }}
+        });
+        let response = handle_line(&request.to_string()).unwrap();
+        assert_eq!(response["result"]["isError"], false);
+        let summary: Value =
+            serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(
+            summary["output"].as_str().unwrap(),
+            output.to_str().unwrap()
+        );
+        assert_eq!(summary["inputs"].as_array().unwrap().len(), 2);
+        assert_eq!(summary["subtype"], "pcm24");
+        assert_eq!(summary["sample_rate"], 44_100);
+        assert_eq!(summary["channels"], 2);
+        assert_eq!(summary["frames"], 11_026);
+        assert!(
+            (summary["duration_seconds"].as_f64().unwrap() - 11_026.0 / 44_100.0).abs() < 1e-12
+        );
+        assert_eq!(summary["bytes"], std::fs::metadata(&output).unwrap().len());
+        assert!((summary["peak"].as_f64().unwrap() - 1.0).abs() < 1e-3);
+        assert!(summary["rms"].as_f64().unwrap() > 0.0);
+        let decoded = crate::audio::decode(output.to_str().unwrap()).unwrap();
+        assert_eq!((decoded.sample_rate, decoded.channels), (44_100, 2));
+        assert_eq!(decoded.samples.len(), 11_026 * 2);
+
+        let aiff = directory.join("mix.aiff");
+        let request = json!({
+            "jsonrpc": "2.0", "id": 18, "method": "tools/call",
+            "params": {"name": "mix_audio", "arguments": {
+                "inputs": [fixture("tone.wav"), mono],
+                "output": aiff
+            }}
+        });
+        let response = handle_line(&request.to_string()).unwrap();
+        assert_eq!(response["result"]["isError"], false);
+        let summary: Value =
+            serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(summary["subtype"], "pcm16");
+        assert_eq!(summary["frames"], 11_026);
+        let decoded = crate::audio::decode(aiff.to_str().unwrap()).unwrap();
+        assert_eq!(decoded.samples.len(), 11_026 * 2);
+
+        let existing = directory.join("keep.wav");
+        std::fs::write(&existing, b"keep").unwrap();
+        let bad_cases = [
+            (
+                "inputs",
+                json!({"inputs": [fixture("tone.wav")], "output": existing}),
+            ),
+            ("inputs", json!({"inputs": "nope", "output": existing})),
+            (
+                "inputs",
+                json!({"inputs": [fixture("tone.wav"), 7], "output": existing}),
+            ),
+            (
+                "output",
+                json!({"inputs": [fixture("tone.wav"), fixture("tone.wav")]}),
+            ),
+            (
+                "gains_db",
+                json!({
+                    "inputs": [fixture("tone.wav"), fixture("tone.wav")],
+                    "output": existing,
+                    "gains_db": [0.0]
+                }),
+            ),
+            (
+                "gains_db",
+                json!({
+                    "inputs": [fixture("tone.wav"), fixture("tone.wav")],
+                    "output": existing,
+                    "gains_db": [0.0, "loud"]
+                }),
+            ),
+            (
+                "gains_db",
+                json!({
+                    "inputs": [fixture("tone.wav"), fixture("tone.wav")],
+                    "output": existing,
+                    "gains_db": 3
+                }),
+            ),
+            (
+                "normalize",
+                json!({
+                    "inputs": [fixture("tone.wav"), fixture("tone.wav")],
+                    "output": existing,
+                    "normalize": "yes"
+                }),
+            ),
+            (
+                "subtype",
+                json!({
+                    "inputs": [fixture("tone.wav"), fixture("tone.wav")],
+                    "output": existing,
+                    "subtype": 3
+                }),
+            ),
+            (
+                "bogus",
+                json!({
+                    "inputs": [fixture("tone.wav"), fixture("tone.wav")],
+                    "output": existing,
+                    "bogus": 1
+                }),
+            ),
+        ];
+        for (key, arguments) in bad_cases {
+            let request = json!({
+                "jsonrpc": "2.0", "id": 19, "method": "tools/call",
+                "params": {"name": "mix_audio", "arguments": arguments}
+            });
+            let response = handle_line(&request.to_string()).unwrap();
+            assert_eq!(response["result"]["isError"], true, "{key}: {arguments}");
+            let text = response["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(text.contains(key), "{key}: {text}");
+        }
+        assert_eq!(std::fs::read(&existing).unwrap(), b"keep");
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn edit_audio_validates_normalize_lufs_before_decoding() {
+        let directory = temp_dir("edit_lufs");
+        let output = directory.join("out.wav");
+        for value in [json!(3.0), json!(-101.0), json!("loud")] {
+            let request = json!({
+                "jsonrpc": "2.0", "id": 20, "method": "tools/call",
+                "params": {"name": "edit_audio", "arguments": {
+                    "input": directory.join("missing.wav"),
+                    "output": output,
+                    "normalize_lufs": value
+                }}
+            });
+            let response = handle_line(&request.to_string()).unwrap();
+            assert_eq!(response["result"]["isError"], true, "{value}");
+            let text = response["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(text.contains("normalize_lufs"), "{value}: {text}");
+            assert!(!text.contains("Cannot open"), "{value}: {text}");
+        }
+        assert!(!output.exists());
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn audio_levels_reports_null_lufs_for_empty_silent_and_low_rate() {
+        let directory = temp_dir("levels_null");
+        let empty = directory.join("empty.wav");
+        crate::writer::write(
+            empty.to_str().unwrap(),
+            &[],
+            2,
+            44_100,
+            crate::writer::Subtype::Pcm16,
+        )
+        .unwrap();
+        let silent = directory.join("silent.wav");
+        crate::writer::write(
+            silent.to_str().unwrap(),
+            &[0.0; 100],
+            1,
+            8_000,
+            crate::writer::Subtype::Pcm16,
+        )
+        .unwrap();
+        let low = directory.join("low.wav");
+        let samples: Vec<f32> = (0..1_000)
+            .map(|index| (index as f32 * 0.2).sin() * 0.5)
+            .collect();
+        crate::writer::write(
+            low.to_str().unwrap(),
+            &samples,
+            1,
+            4_000,
+            crate::writer::Subtype::Pcm16,
+        )
+        .unwrap();
+        for (index, path) in [&empty, &silent, &low].into_iter().enumerate() {
+            let request = json!({
+                "jsonrpc": "2.0", "id": 21 + index, "method": "tools/call",
+                "params": {"name": "audio_levels", "arguments": {"path": path}}
+            });
+            let response = handle_line(&request.to_string()).unwrap();
+            assert_eq!(response["result"]["isError"], false);
+            let levels: Value =
+                serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap())
+                    .unwrap();
+            assert!(levels["lufs"].is_null(), "{levels}");
+        }
         std::fs::remove_dir_all(&directory).ok();
     }
 

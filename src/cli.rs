@@ -23,8 +23,9 @@ Usage
   soundrs play <file> [--device <name>] [--volume <0-4>]
   soundrs info <file> [--json]
   soundrs levels <file> [--json]
-  soundrs convert <input> <output.wav> [--subtype pcm16|pcm24|float32] [--sample-rate <hz>] [--mono]
-  soundrs edit <input> <output.wav> [edit options]
+  soundrs convert <input> <output> [--subtype pcm16|pcm24|float32] [--sample-rate <hz>] [--mono]
+  soundrs edit <input> <output> [edit options]
+  soundrs mix <output> <input1> <input2> [more inputs...] [--normalize] [--subtype pcm16|pcm24|float32] [--json]
   soundrs devices
   soundrs docs
   soundrs mcp
@@ -38,23 +39,29 @@ Commands
   info     Sample rate, channels and duration.
            Reads the header when complete; decodes only when duration/format info is missing.
            --json            one line of JSON instead of the human output
-  levels   Measure peak, RMS and decibel levels in a streaming pass.
+  levels   Measure peak, RMS, decibel and ITU-R BS.1770 LUFS levels.
            --json            one line of JSON instead of the human output
-  convert  Decode any supported file and write it as WAV.
-           --subtype pcm16|pcm24|float32   sample format, default pcm16
+  convert  Decode any supported file and write WAV, FLAC or AIFF (by extension).
+           --subtype pcm16|pcm24|float32   sample format, default pcm16 (FLAC: pcm16/pcm24)
            --sample-rate <hz>              resample to this rate
            --mono                          downmix to mono
-  edit     Trim, gain, fade and normalize, then write WAV.
+  edit     Trim, gain, fade and normalize, then write WAV, FLAC or AIFF.
            --start <s> --end <s>            trim window in seconds (end defaults to file end)
            --gain <db>                      amplitude gain in dB (10 ** (db / 20))
            --fade-in <s> --fade-out <s>     linear fades in seconds
            --normalize <peak>               scale absolute peak to this linear amplitude
-           --subtype pcm16|pcm24|float32    sample format, default pcm16
+           --normalize-lufs <lufs>          scale to integrated loudness in LUFS (-100..0)
+           --subtype pcm16|pcm24|float32    sample format, default pcm16 (FLAC: pcm16/pcm24)
            --json                           print one JSON summary line
-           Order: trim, gain, fade, normalize.
+           Order: trim, gain, fade, normalize, normalize-lufs.
+  mix      Mix two or more files and write WAV, FLAC or AIFF (by extension).
+           Resamples mismatched rates to the first input's sample rate.
+           --normalize                      scale the mixed peak to 1.0
+           --subtype pcm16|pcm24|float32    sample format, default pcm16 (FLAC: pcm16/pcm24)
+           --json                           print one JSON summary line
   devices  Output devices, one per line.
   docs     Print the documentation link.
-  mcp      Run the Model Context Protocol stdio server (audio_info, audio_levels, convert, edit_audio).
+  mcp      Run the Model Context Protocol stdio server (audio_info, audio_levels, convert, edit_audio, mix_audio).
 
 Links
   Documentation  {docs}
@@ -79,23 +86,24 @@ pub(crate) struct Levels {
     pub rms: f64,
     pub peak_db: Option<f64>,
     pub rms_db: Option<f64>,
+    pub lufs: Option<f64>,
 }
 
-pub(crate) fn validate_wav_output(path: &str) -> Result<(), String> {
-    let extension = std::path::Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if extension != "wav" {
-        return Err(format!(
-            "Only .wav can be written so far (got '.{extension}'); save as WAV or convert afterwards"
-        ));
+/// Validates the destination extension and subtype before any decode work.
+pub(crate) fn validate_output(
+    path: &str,
+    subtype: writer::Subtype,
+) -> Result<writer::OutputFormat, String> {
+    let format = writer::OutputFormat::from_path(path)?;
+    if format == writer::OutputFormat::Flac && subtype == writer::Subtype::Float32 {
+        return Err(
+            "FLAC is an integer lossless format; use subtype='pcm16' or 'pcm24'".to_string(),
+        );
     }
-    Ok(())
+    Ok(format)
 }
 
-fn temp_wav_path(path: &str) -> String {
+fn temp_path(path: &str) -> String {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -109,7 +117,7 @@ fn temp_wav_path(path: &str) -> String {
     )
 }
 
-fn create_temp_wav_with(
+fn create_temp_with(
     path: &str,
     mut candidate: impl FnMut() -> String,
 ) -> Result<(String, std::fs::File), String> {
@@ -130,8 +138,8 @@ fn create_temp_wav_with(
     ))
 }
 
-fn create_temp_wav(path: &str) -> Result<(String, std::fs::File), String> {
-    create_temp_wav_with(path, || temp_wav_path(path))
+fn create_temp_file(path: &str) -> Result<(String, std::fs::File), String> {
+    create_temp_with(path, || temp_path(path))
 }
 
 fn replace_file(temp: &str, path: &str) -> Result<(), String> {
@@ -180,8 +188,10 @@ impl Drop for TempCleanup {
     }
 }
 
-/// Decodes in streaming chunks while writing a temporary WAV next to the
-/// destination, then renames it into place only after finalizing.
+/// Decodes in streaming chunks while writing a temporary file next to the
+/// destination, then renames it into place only after finalizing. WAV stays
+/// bounded-memory via `WavStream`; FLAC/AIFF encode the collected samples with
+/// the in-memory encoder before the atomic replace.
 pub(crate) fn stream_convert(
     input: &str,
     output: &str,
@@ -189,7 +199,7 @@ pub(crate) fn stream_convert(
     sample_rate: Option<u32>,
     mono: bool,
 ) -> Result<ConvertSummary, String> {
-    validate_wav_output(output)?;
+    let format = validate_output(output, subtype)?;
     if sample_rate == Some(0) {
         return Err("sample_rate must be positive".to_string());
     }
@@ -223,57 +233,117 @@ pub(crate) fn stream_convert(
         None
     };
 
-    let (temp, file) = create_temp_wav(output)?;
-    let mut cleanup = TempCleanup::new(temp.clone());
-    let inner = std::io::BufWriter::with_capacity(64 * 1024, file);
-    let mut encoder = writer::WavStream::new(inner, target_channels, target_rate, subtype)
-        .map_err(|error| error.to_string())?;
+    match format {
+        writer::OutputFormat::Wav => {
+            let (temp, file) = create_temp_file(output)?;
+            let mut cleanup = TempCleanup::new(temp.clone());
+            let inner = std::io::BufWriter::with_capacity(64 * 1024, file);
+            let mut encoder = writer::WavStream::new(inner, target_channels, target_rate, subtype)
+                .map_err(|error| error.to_string())?;
 
-    while let Some(samples) = chunk.take() {
-        let folded = if mono && source_channels > 1 {
-            audio::convert_channels(&samples, source_channels, target_channels)
-        } else {
-            samples
-        };
-        let converted = match &mut resampler {
-            Some(resampler) => resampler.process(&folded),
-            None => folded,
-        };
-        encoder
-            .append(&converted)
-            .map_err(|error| error.to_string())?;
-        chunk = source.next_chunk(&mut skip)?;
+            while let Some(samples) = chunk.take() {
+                let folded = if mono && source_channels > 1 {
+                    audio::convert_channels(&samples, source_channels, target_channels)
+                } else {
+                    samples
+                };
+                let converted = match &mut resampler {
+                    Some(resampler) => resampler.process(&folded),
+                    None => folded,
+                };
+                encoder
+                    .append(&converted)
+                    .map_err(|error| error.to_string())?;
+                chunk = source.next_chunk(&mut skip)?;
+            }
+            if let Some(resampler) = &mut resampler {
+                let tail = resampler.flush();
+                encoder.append(&tail).map_err(|error| error.to_string())?;
+            }
+            drop(source);
+            encoder.finalize().map_err(|error| error.to_string())?;
+            let frames = encoder.frames();
+            drop(encoder);
+            let bytes = std::fs::metadata(&temp)
+                .map(|metadata| metadata.len())
+                .unwrap_or(0);
+            replace_file(&temp, output)?;
+            cleanup.keep();
+            Ok(ConvertSummary {
+                sample_rate: target_rate,
+                channels: target_channels,
+                frames,
+                bytes,
+            })
+        }
+        writer::OutputFormat::Flac | writer::OutputFormat::Aiff => {
+            let mut samples = Vec::new();
+            while let Some(decoded) = chunk.take() {
+                let folded = if mono && source_channels > 1 {
+                    audio::convert_channels(&decoded, source_channels, target_channels)
+                } else {
+                    decoded
+                };
+                let converted = match &mut resampler {
+                    Some(resampler) => resampler.process(&folded),
+                    None => folded,
+                };
+                samples
+                    .try_reserve(converted.len())
+                    .map_err(|_| "Cannot allocate output buffer".to_string())?;
+                samples.extend_from_slice(&converted);
+                chunk = source.next_chunk(&mut skip)?;
+            }
+            if let Some(resampler) = &mut resampler {
+                let tail = resampler.flush();
+                samples
+                    .try_reserve(tail.len())
+                    .map_err(|_| "Cannot allocate output buffer".to_string())?;
+                samples.extend_from_slice(&tail);
+            }
+            drop(source);
+            let frames = (samples.len() / target_channels as usize) as u64;
+            let encoded =
+                writer::encode_bytes(&samples, target_channels, target_rate, subtype, format)?;
+            let (temp, mut file) = create_temp_file(output)?;
+            let mut cleanup = TempCleanup::new(temp.clone());
+            std::io::Write::write_all(&mut file, &encoded)
+                .map_err(|error| format!("Cannot write '{temp}': {error}"))?;
+            drop(file);
+            let bytes = std::fs::metadata(&temp)
+                .map(|metadata| metadata.len())
+                .unwrap_or(0);
+            replace_file(&temp, output)?;
+            cleanup.keep();
+            Ok(ConvertSummary {
+                sample_rate: target_rate,
+                channels: target_channels,
+                frames,
+                bytes,
+            })
+        }
     }
-    if let Some(resampler) = &mut resampler {
-        let tail = resampler.flush();
-        encoder.append(&tail).map_err(|error| error.to_string())?;
-    }
-    drop(source);
-    encoder.finalize().map_err(|error| error.to_string())?;
-    let frames = encoder.frames();
-    drop(encoder);
-    let bytes = std::fs::metadata(&temp)
-        .map(|metadata| metadata.len())
-        .unwrap_or(0);
-    replace_file(&temp, output)?;
-    cleanup.keep();
-    Ok(ConvertSummary {
-        sample_rate: target_rate,
-        channels: target_channels,
-        frames,
-        bytes,
-    })
 }
 
-/// Measures peak and RMS levels in one streaming pass, never holding the whole
-/// decoded file in memory.
+/// Measures peak and RMS levels in one streaming pass. LUFS needs a whole
+/// slice for `dsp::lufs`, so the decoded samples are buffered up to 50M
+/// samples (200 MB); larger files and rates below 8 kHz report `lufs: None`.
 pub(crate) fn stream_levels(path: &str) -> Result<Levels, String> {
+    const LUFS_SAMPLE_LIMIT: usize = 50_000_000;
+
     let mut source = audio::Stream::open(path)?;
     let mut skip = source.delay_frames();
     let mut peak = 0.0_f32;
     let mut sum_squares = 0.0_f64;
     let mut sample_count = 0_u64;
+    let mut lufs_samples: Option<Vec<f32>> = (source.sample_rate >= 8_000).then(Vec::new);
     while let Some(chunk) = source.next_chunk(&mut skip)? {
+        if let Some(mut buffer) = lufs_samples.take() {
+            if buffer.len().saturating_add(chunk.len()) <= LUFS_SAMPLE_LIMIT {
+                buffer.extend_from_slice(&chunk);
+                lufs_samples = Some(buffer);
+            }
+        }
         for &sample in &chunk {
             if !sample.is_finite() {
                 return Err("Audio samples must be finite (no NaN or infinity)".to_string());
@@ -301,6 +371,13 @@ pub(crate) fn stream_levels(path: &str) -> Result<Levels, String> {
     if !rms.is_finite() {
         return Err("RMS is not representable in float64".to_string());
     }
+    let lufs = match (&lufs_samples, frames) {
+        (Some(samples), frames) if frames > 0 => {
+            let value = crate::dsp::lufs(samples, channels as usize, sample_rate)?;
+            value.is_finite().then_some(value)
+        }
+        _ => None,
+    };
     let peak = peak as f64;
     Ok(Levels {
         sample_rate,
@@ -311,6 +388,7 @@ pub(crate) fn stream_levels(path: &str) -> Result<Levels, String> {
         rms,
         peak_db: (peak > 0.0).then(|| 20.0 * peak.log10()),
         rms_db: (rms > 0.0).then(|| 20.0 * rms.log10()),
+        lufs,
     })
 }
 
@@ -318,6 +396,13 @@ fn format_db(db: Option<f64>) -> String {
     match db {
         Some(value) => format!("{value:.2} dB"),
         None => "silent".to_string(),
+    }
+}
+
+fn format_lufs(lufs: Option<f64>) -> String {
+    match lufs {
+        Some(value) => format!("{value:.2} LUFS"),
+        None => "-inf LUFS".to_string(),
     }
 }
 
@@ -333,6 +418,7 @@ fn levels_output(path: &str, levels: &Levels, json: bool) -> String {
             "rms": levels.rms,
             "peak_db": levels.peak_db,
             "rms_db": levels.rms_db,
+            "lufs": levels.lufs,
         })
         .to_string()
     } else {
@@ -343,7 +429,8 @@ fn levels_output(path: &str, levels: &Levels, json: bool) -> String {
              frames       {}\n\
              duration     {} ({:.3} s)\n\
              peak         {:.6} ({})\n\
-             rms          {:.6} ({})",
+             rms          {:.6} ({})\n\
+             lufs         {}",
             levels.sample_rate,
             levels.channels,
             levels.frames,
@@ -353,6 +440,7 @@ fn levels_output(path: &str, levels: &Levels, json: bool) -> String {
             format_db(levels.peak_db),
             levels.rms,
             format_db(levels.rms_db),
+            format_lufs(levels.lufs),
         )
     }
 }
@@ -384,6 +472,14 @@ pub(crate) enum Command {
         output: String,
         subtype: writer::Subtype,
         options: edit::FileEditOptions,
+        normalize_lufs: Option<f64>,
+        json: bool,
+    },
+    Mix {
+        output: String,
+        inputs: Vec<String>,
+        normalize: bool,
+        subtype: writer::Subtype,
         json: bool,
     },
     Play {
@@ -493,6 +589,10 @@ pub(crate) fn parse(args: &[String]) -> Command {
             Ok(command) => command,
             Err(message) => Command::Fail(message),
         },
+        "mix" => match parse_mix(args) {
+            Ok(command) => command,
+            Err(message) => Command::Fail(message),
+        },
         "play" => {
             let Some(path) = args.get(1).filter(|p| !p.starts_with("--")) else {
                 return Command::Fail("play needs a file path".to_string());
@@ -556,6 +656,13 @@ fn parse_positive(raw: &str, option: &str) -> Result<f64, String> {
     }
 }
 
+fn parse_lufs_target(raw: &str, option: &str) -> Result<f64, String> {
+    match raw.parse::<f64>() {
+        Ok(value) if value.is_finite() && (-100.0..=0.0).contains(&value) => Ok(value),
+        _ => Err(format!("{option} needs a finite number between -100 and 0")),
+    }
+}
+
 fn parse_edit(args: &[String]) -> Result<Command, String> {
     let missing = || "edit needs an input and an output path".to_string();
     let input = args
@@ -570,6 +677,7 @@ fn parse_edit(args: &[String]) -> Result<Command, String> {
         .clone();
     let mut subtype = writer::Subtype::Pcm16;
     let mut options = edit::FileEditOptions::default();
+    let mut normalize_lufs = None;
     let mut json = false;
     let mut index = 3;
     while index < args.len() {
@@ -612,6 +720,13 @@ fn parse_edit(args: &[String]) -> Result<Command, String> {
                 )?);
                 index += 2;
             }
+            "--normalize-lufs" => {
+                normalize_lufs = Some(parse_lufs_target(
+                    option_value(args, index, "--normalize-lufs")?,
+                    "--normalize-lufs",
+                )?);
+                index += 2;
+            }
             "--json" => {
                 json = true;
                 index += 1;
@@ -630,7 +745,205 @@ fn parse_edit(args: &[String]) -> Result<Command, String> {
         output,
         subtype,
         options,
+        normalize_lufs,
         json,
+    })
+}
+
+fn parse_mix(args: &[String]) -> Result<Command, String> {
+    let missing = || "mix needs an output path and at least two input files".to_string();
+    let output = args
+        .get(1)
+        .filter(|path| !path.starts_with("--"))
+        .ok_or_else(missing)?
+        .clone();
+    let mut inputs = Vec::new();
+    let mut normalize = false;
+    let mut subtype = writer::Subtype::Pcm16;
+    let mut json = false;
+    let mut index = 2;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--normalize" => {
+                normalize = true;
+                index += 1;
+            }
+            "--subtype" => {
+                subtype = writer::Subtype::parse(Some(option_value(args, index, "--subtype")?))?;
+                index += 2;
+            }
+            "--json" => {
+                json = true;
+                index += 1;
+            }
+            other if other.starts_with("--") => return Err(format!("unknown option '{other}'")),
+            input => {
+                inputs.push(input.to_string());
+                index += 1;
+            }
+        }
+    }
+    if inputs.len() < 2 {
+        return Err(missing());
+    }
+    Ok(Command::Mix {
+        output,
+        inputs,
+        normalize,
+        subtype,
+        json,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct EditResult {
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub frames: usize,
+    pub duration_seconds: f64,
+    pub peak: f64,
+    pub rms: f64,
+    pub bytes: u64,
+}
+
+/// Applies edit options and optional LUFS normalization, then writes WAV,
+/// FLAC or AIFF by destination extension. Validates the destination first.
+pub(crate) fn edit_file(
+    input: &str,
+    output: &str,
+    subtype: writer::Subtype,
+    options: &edit::FileEditOptions,
+    normalize_lufs: Option<f64>,
+) -> Result<EditResult, String> {
+    validate_output(output, subtype)?;
+    if let Some(target) = normalize_lufs {
+        if !target.is_finite() || !(-100.0..=0.0).contains(&target) {
+            return Err("target_lufs must be finite and between -100 and 0 LUFS".to_string());
+        }
+    }
+    let mut audio = audio::decode(input)?;
+    let mut summary = edit::apply_options(
+        &mut audio.samples,
+        audio.channels,
+        audio.sample_rate,
+        options,
+    )?;
+    if let Some(target) = normalize_lufs {
+        audio.samples = crate::dsp::normalize_lufs(
+            &audio.samples,
+            audio.channels as usize,
+            audio.sample_rate,
+            target,
+        )?;
+        summary.peak = edit::peak(&audio.samples)?;
+        summary.rms = edit::rms(&audio.samples)?;
+    }
+    writer::write(
+        output,
+        &audio.samples,
+        audio.channels,
+        audio.sample_rate,
+        subtype,
+    )
+    .map_err(|error| error.to_string())?;
+    let bytes = std::fs::metadata(output)
+        .map(|meta| meta.len())
+        .unwrap_or(0);
+    Ok(EditResult {
+        sample_rate: audio.sample_rate,
+        channels: audio.channels,
+        frames: summary.frames,
+        duration_seconds: summary.duration_seconds,
+        peak: summary.peak,
+        rms: summary.rms,
+        bytes,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct MixSummary {
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub frames: u64,
+    pub duration_seconds: f64,
+    pub peak: f64,
+    pub rms: f64,
+    pub bytes: u64,
+}
+
+/// Decodes every input, resamples mismatched rates to the first input's rate,
+/// mixes in f64 via `edit::mix`, and writes WAV, FLAC or AIFF.
+pub(crate) fn mix_files(
+    output: &str,
+    inputs: &[String],
+    gains_db: &[f64],
+    normalize: bool,
+    subtype: writer::Subtype,
+) -> Result<MixSummary, String> {
+    if inputs.len() < 2 {
+        return Err("mix needs at least two input files".to_string());
+    }
+    if gains_db.len() != inputs.len() {
+        return Err(format!(
+            "gains_db length ({}) must match inputs length ({})",
+            gains_db.len(),
+            inputs.len()
+        ));
+    }
+    if gains_db.iter().any(|gain| !gain.is_finite()) {
+        return Err("Gain in dB must be finite".to_string());
+    }
+    validate_output(output, subtype)?;
+
+    let mut decoded = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        decoded.push(audio::decode(input)?);
+    }
+    let target_rate = decoded[0].sample_rate;
+    let mut resampled: Vec<Option<Vec<f32>>> = Vec::with_capacity(decoded.len());
+    for track in &decoded {
+        if track.sample_rate != target_rate {
+            resampled.push(Some(audio::resample_all(
+                &track.samples,
+                track.sample_rate,
+                target_rate,
+                track.channels as usize,
+            )?));
+        } else {
+            resampled.push(None);
+        }
+    }
+    let tracks: Vec<(&[f32], usize, f64)> = decoded
+        .iter()
+        .zip(&resampled)
+        .zip(gains_db)
+        .map(|((track, resampled), &gain)| {
+            let samples = match resampled {
+                Some(buffer) => buffer.as_slice(),
+                None => track.samples.as_slice(),
+            };
+            (samples, track.channels as usize, gain)
+        })
+        .collect();
+    let (mixed, channels) = edit::mix(&tracks, normalize)?;
+    let channels = u16::try_from(channels)
+        .map_err(|_| format!("Cannot mix audio with {channels} channels"))?;
+    let frames = (mixed.len() / channels as usize) as u64;
+    let peak = edit::peak(&mixed)?;
+    let rms = edit::rms(&mixed)?;
+    writer::write(output, &mixed, channels, target_rate, subtype)
+        .map_err(|error| error.to_string())?;
+    let bytes = std::fs::metadata(output)
+        .map(|meta| meta.len())
+        .unwrap_or(0);
+    Ok(MixSummary {
+        sample_rate: target_rate,
+        channels,
+        frames,
+        duration_seconds: frames as f64 / target_rate as f64,
+        peak,
+        rms,
+        bytes,
     })
 }
 
@@ -730,40 +1043,14 @@ fn run(py: Python<'_>, command: Command) -> i32 {
             output,
             subtype,
             options,
+            normalize_lufs,
             json,
         } => {
-            if let Err(message) = validate_wav_output(&output) {
-                return fail(message);
-            }
-            let mut audio = match py.detach(|| audio::decode(&input)) {
-                Ok(audio) => audio,
-                Err(message) => return fail(message),
-            };
-            let summary = match py.detach(|| {
-                edit::apply_options(
-                    &mut audio.samples,
-                    audio.channels,
-                    audio.sample_rate,
-                    &options,
-                )
-            }) {
-                Ok(summary) => summary,
-                Err(message) => return fail(message),
-            };
-            if let Err(err) = py.detach(|| {
-                writer::write(
-                    &output,
-                    &audio.samples,
-                    audio.channels,
-                    audio.sample_rate,
-                    subtype,
-                )
-            }) {
-                return fail(err.to_string());
-            }
-            let bytes = std::fs::metadata(&output)
-                .map(|meta| meta.len())
-                .unwrap_or(0);
+            let summary =
+                match py.detach(|| edit_file(&input, &output, subtype, &options, normalize_lufs)) {
+                    Ok(summary) => summary,
+                    Err(message) => return fail(message),
+                };
             if json {
                 println!(
                     "{}",
@@ -771,24 +1058,68 @@ fn run(py: Python<'_>, command: Command) -> i32 {
                         "input": input,
                         "output": output,
                         "subtype": subtype.name(),
-                        "sample_rate": audio.sample_rate,
-                        "channels": audio.channels,
+                        "sample_rate": summary.sample_rate,
+                        "channels": summary.channels,
                         "frames": summary.frames,
                         "duration_seconds": summary.duration_seconds,
                         "peak": summary.peak,
                         "rms": summary.rms,
-                        "bytes": bytes
+                        "bytes": summary.bytes
                     })
                 );
             } else {
                 println!(
-                    "wrote {output}: {} frames ({:.3} s), {} Hz, {} ch, peak {:.4}, rms {:.4} ({bytes} bytes)",
+                    "wrote {output}: {} frames ({:.3} s), {} Hz, {} ch, peak {:.4}, rms {:.4} ({} bytes)",
                     summary.frames,
                     summary.duration_seconds,
-                    audio.sample_rate,
-                    audio.channels,
+                    summary.sample_rate,
+                    summary.channels,
                     summary.peak,
-                    summary.rms
+                    summary.rms,
+                    summary.bytes
+                );
+            }
+            0
+        }
+        Command::Mix {
+            output,
+            inputs,
+            normalize,
+            subtype,
+            json,
+        } => {
+            let gains_db = vec![0.0; inputs.len()];
+            let summary =
+                match py.detach(|| mix_files(&output, &inputs, &gains_db, normalize, subtype)) {
+                    Ok(summary) => summary,
+                    Err(message) => return fail(message),
+                };
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "output": output,
+                        "inputs": inputs,
+                        "subtype": subtype.name(),
+                        "sample_rate": summary.sample_rate,
+                        "channels": summary.channels,
+                        "frames": summary.frames,
+                        "duration_seconds": summary.duration_seconds,
+                        "peak": summary.peak,
+                        "rms": summary.rms,
+                        "bytes": summary.bytes
+                    })
+                );
+            } else {
+                println!(
+                    "wrote {output}: {} frames ({:.3} s), {} Hz, {} ch, peak {:.4}, rms {:.4} ({} bytes)",
+                    summary.frames,
+                    summary.duration_seconds,
+                    summary.sample_rate,
+                    summary.channels,
+                    summary.peak,
+                    summary.rms,
+                    summary.bytes
                 );
             }
             0
@@ -1038,6 +1369,7 @@ mod tests {
                 output: "b.wav".to_string(),
                 subtype: writer::Subtype::Pcm16,
                 options: crate::edit::FileEditOptions::default(),
+                normalize_lufs: None,
                 json: false,
             }
         );
@@ -1074,9 +1406,78 @@ mod tests {
                     fade_out_seconds: 0.2,
                     normalize_peak: Some(0.9),
                 },
+                normalize_lufs: None,
                 json: true,
             }
         );
+        assert_eq!(
+            parse(&args(&[
+                "edit",
+                "a.wav",
+                "b.flac",
+                "--normalize-lufs",
+                "-16.5"
+            ])),
+            Command::Edit {
+                input: "a.wav".to_string(),
+                output: "b.flac".to_string(),
+                subtype: writer::Subtype::Pcm16,
+                options: crate::edit::FileEditOptions::default(),
+                normalize_lufs: Some(-16.5),
+                json: false,
+            }
+        );
+    }
+
+    #[test]
+    fn mix_parses_output_inputs_and_flags() {
+        assert_eq!(
+            parse(&args(&["mix", "out.aiff", "a.wav", "b.wav"])),
+            Command::Mix {
+                output: "out.aiff".to_string(),
+                inputs: vec!["a.wav".to_string(), "b.wav".to_string()],
+                normalize: false,
+                subtype: writer::Subtype::Pcm16,
+                json: false,
+            }
+        );
+        assert_eq!(
+            parse(&args(&[
+                "mix",
+                "out.flac",
+                "a.wav",
+                "b.mp3",
+                "c.flac",
+                "--normalize",
+                "--subtype",
+                "pcm24",
+                "--json"
+            ])),
+            Command::Mix {
+                output: "out.flac".to_string(),
+                inputs: vec![
+                    "a.wav".to_string(),
+                    "b.mp3".to_string(),
+                    "c.flac".to_string()
+                ],
+                normalize: true,
+                subtype: writer::Subtype::Pcm24,
+                json: true,
+            }
+        );
+        let bad_cases: &[&[&str]] = &[
+            &["mix"],
+            &["mix", "out.wav"],
+            &["mix", "out.wav", "a.wav"],
+            &["mix", "out.wav", "a.wav", "b.wav", "--subtype", "mp3"],
+            &["mix", "out.wav", "a.wav", "b.wav", "--nope"],
+        ];
+        for bad in bad_cases {
+            match parse(&args(bad)) {
+                Command::Fail(message) => assert!(!message.is_empty(), "{bad:?}"),
+                other => panic!("{bad:?} parsed as {other:?}"),
+            }
+        }
     }
 
     #[test]
@@ -1089,6 +1490,10 @@ mod tests {
             &["edit", "a.wav", "b.wav", "--gain", "NaN"],
             &["edit", "a.wav", "b.wav", "--gain", "inf"],
             &["edit", "a.wav", "b.wav", "--normalize", "0"],
+            &["edit", "a.wav", "b.wav", "--normalize-lufs", "1"],
+            &["edit", "a.wav", "b.wav", "--normalize-lufs", "-101"],
+            &["edit", "a.wav", "b.wav", "--normalize-lufs", "NaN"],
+            &["edit", "a.wav", "b.wav", "--normalize-lufs"],
             &["edit", "a.wav", "b.wav", "--fade-in", "-0.1"],
             &["edit", "a.wav", "b.wav", "--start"],
             &["edit", "a.wav", "b.wav", "--subtype", "mp3"],
@@ -1225,7 +1630,10 @@ mod tests {
             (44_100, 2, 0)
         );
         assert_eq!((levels.peak, levels.rms), (0.0, 0.0));
-        assert_eq!((levels.peak_db, levels.rms_db), (None, None));
+        assert_eq!(
+            (levels.peak_db, levels.rms_db, levels.lufs),
+            (None, None, None)
+        );
 
         let silent = directory.join("silent.wav");
         writer::write(
@@ -1239,11 +1647,16 @@ mod tests {
         let levels = stream_levels(silent.to_str().unwrap()).unwrap();
         assert_eq!(levels.frames, 100);
         assert_eq!((levels.peak, levels.rms), (0.0, 0.0));
-        assert_eq!((levels.peak_db, levels.rms_db), (None, None));
+        assert_eq!(
+            (levels.peak_db, levels.rms_db, levels.lufs),
+            (None, None, None)
+        );
         let json: serde_json::Value =
             serde_json::from_str(&levels_output("silent.wav", &levels, true)).unwrap();
         assert!(json["peak_db"].is_null());
         assert!(json["rms_db"].is_null());
+        assert!(json["lufs"].is_null());
+        assert!(levels_output("silent.wav", &levels, false).contains("-inf LUFS"));
         std::fs::remove_dir_all(&directory).ok();
     }
 
@@ -1257,7 +1670,7 @@ mod tests {
 
         let candidates = [occupied.clone(), format!("{base}.fresh.tmp")];
         let mut index = 0;
-        let (temp, file) = create_temp_wav_with(&base, || {
+        let (temp, file) = create_temp_with(&base, || {
             let candidate = candidates[index].clone();
             index += 1;
             candidate
@@ -1268,7 +1681,7 @@ mod tests {
         assert_eq!(std::fs::read(&occupied).unwrap(), b"occupied");
         assert!(std::path::Path::new(&temp).is_file());
 
-        let error = create_temp_wav_with(&base, || occupied.clone()).unwrap_err();
+        let error = create_temp_with(&base, || occupied.clone()).unwrap_err();
         assert!(error.contains("collisions"), "{error}");
         assert_eq!(std::fs::read(&occupied).unwrap(), b"occupied");
         std::fs::remove_dir_all(&directory).ok();
@@ -1304,6 +1717,19 @@ mod tests {
             "temp files left behind: {leftovers:?}"
         );
 
+        let flac_destination = directory.join("keep.flac");
+        std::fs::write(&flac_destination, b"existing").unwrap();
+        let error = stream_convert(
+            bad.to_str().unwrap(),
+            flac_destination.to_str().unwrap(),
+            writer::Subtype::Pcm16,
+            None,
+            false,
+        )
+        .unwrap_err();
+        assert!(error.contains("finite"), "{error}");
+        assert_eq!(std::fs::read(&flac_destination).unwrap(), b"existing");
+
         let missing = directory.join("missing").join("out.wav");
         let error = stream_convert(
             &fixture("tone.wav"),
@@ -1338,6 +1764,7 @@ mod tests {
         assert_eq!(levels.rms, 0.0);
         assert_eq!(levels.peak_db, None);
         assert_eq!(levels.rms_db, None);
+        assert_eq!(levels.lufs, None);
         assert!(levels.duration_seconds.is_finite());
         assert!(levels.peak.is_finite());
         assert!(levels.rms.is_finite());
@@ -1350,6 +1777,7 @@ mod tests {
         assert_eq!(json["rms"].as_f64(), Some(0.0));
         assert!(json["peak_db"].is_null());
         assert!(json["rms_db"].is_null());
+        assert!(json["lufs"].is_null());
         std::fs::remove_dir_all(&directory).ok();
     }
 
@@ -1365,7 +1793,20 @@ mod tests {
             false,
         )
         .unwrap_err();
-        assert!(error.contains("Only .wav"), "{error}");
+        assert!(error.contains("Unsupported output format"), "{error}");
+
+        let flac_output = directory.join("out.flac");
+        let error = stream_convert(
+            missing.to_str().unwrap(),
+            flac_output.to_str().unwrap(),
+            writer::Subtype::Float32,
+            None,
+            false,
+        )
+        .unwrap_err();
+        assert!(error.contains("FLAC"), "{error}");
+        assert!(!error.contains("Cannot open"), "{error}");
+        assert!(!flac_output.exists());
 
         let output = directory.join("out.wav");
         let error = stream_convert(
@@ -1414,6 +1855,14 @@ mod tests {
         let rms_db = levels.rms_db.unwrap();
         assert!((peak_db - 20.0 * levels.peak.log10()).abs() < 1e-12);
         assert!((rms_db - 20.0 * levels.rms.log10()).abs() < 1e-12);
+        let expected_lufs = crate::dsp::lufs(
+            &decoded.samples,
+            decoded.channels as usize,
+            decoded.sample_rate,
+        )
+        .unwrap();
+        assert!(expected_lufs.is_finite());
+        assert_eq!(levels.lufs, Some(expected_lufs));
 
         let json: serde_json::Value =
             serde_json::from_str(&levels_output(&path, &levels, true)).unwrap();
@@ -1428,12 +1877,245 @@ mod tests {
         assert!((json["rms"].as_f64().unwrap() - levels.rms).abs() < 1e-12);
         assert!((json["peak_db"].as_f64().unwrap() - peak_db).abs() < 1e-12);
         assert!((json["rms_db"].as_f64().unwrap() - rms_db).abs() < 1e-12);
+        assert!((json["lufs"].as_f64().unwrap() - expected_lufs).abs() < 1e-12);
 
         let human = levels_output(&path, &levels, false);
         assert!(human.contains("sample rate  44100 Hz"), "{human}");
         assert!(human.contains(&format!("frames       {frames}")), "{human}");
         assert!(human.contains("peak"), "{human}");
         assert!(human.contains("rms"), "{human}");
+        assert!(human.contains("lufs") && human.contains("LUFS"), "{human}");
+    }
+
+    #[test]
+    fn stream_convert_writes_flac_and_aiff() {
+        let directory = temp_dir("convert_formats");
+        let source = audio::decode(&fixture("tone.wav")).unwrap();
+        let expected_frames = (source.samples.len() / source.channels as usize) * 22_050 / 44_100;
+        for (name, subtype) in [
+            ("out.flac", writer::Subtype::Pcm24),
+            ("out.aiff", writer::Subtype::Float32),
+        ] {
+            let output = directory.join(name);
+            let summary = stream_convert(
+                &fixture("tone.wav"),
+                output.to_str().unwrap(),
+                subtype,
+                Some(22_050),
+                true,
+            )
+            .unwrap();
+            assert_eq!(summary.sample_rate, 22_050);
+            assert_eq!(summary.channels, 1);
+            assert_eq!(summary.bytes, std::fs::metadata(&output).unwrap().len());
+            let decoded = audio::decode(output.to_str().unwrap()).unwrap();
+            assert_eq!((decoded.sample_rate, decoded.channels), (22_050, 1));
+            assert_eq!(decoded.samples.len() as u64, summary.frames);
+            assert!(
+                (summary.frames as i64 - expected_frames as i64).abs() <= 2,
+                "{} vs {expected_frames}",
+                summary.frames
+            );
+            let levels = stream_levels(output.to_str().unwrap()).unwrap();
+            assert_eq!(levels.frames, summary.frames);
+            assert!(levels.lufs.is_some(), "{name}: {:?}", levels.lufs);
+        }
+
+        let bad_flac = directory.join("bad.flac");
+        let error = stream_convert(
+            directory.join("missing.wav").to_str().unwrap(),
+            bad_flac.to_str().unwrap(),
+            writer::Subtype::Float32,
+            None,
+            false,
+        )
+        .unwrap_err();
+        assert!(error.contains("FLAC"), "{error}");
+        assert!(!error.contains("Cannot open"), "{error}");
+        assert!(!bad_flac.exists());
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn edit_file_writes_flac_and_aiff_and_normalizes_lufs() {
+        let directory = temp_dir("edit_formats");
+        let flac = directory.join("edited.flac");
+        let result = edit_file(
+            &fixture("tone.wav"),
+            flac.to_str().unwrap(),
+            writer::Subtype::Pcm24,
+            &edit::FileEditOptions {
+                fade_in_seconds: 0.02,
+                fade_out_seconds: 0.02,
+                ..Default::default()
+            },
+            Some(-20.0),
+        )
+        .unwrap();
+        assert_eq!((result.sample_rate, result.channels), (44_100, 2));
+        assert_eq!(result.frames, 11_025);
+        assert_eq!(result.bytes, std::fs::metadata(&flac).unwrap().len());
+        assert!(result.peak > 0.0);
+        assert!(result.rms > 0.0);
+        let decoded = audio::decode(flac.to_str().unwrap()).unwrap();
+        assert_eq!(decoded.samples.len(), result.frames * 2);
+        let loudness = crate::dsp::lufs(&decoded.samples, 2, 44_100).unwrap();
+        assert!((loudness + 20.0).abs() < 0.05, "{loudness}");
+        assert!((result.peak - edit::peak(&decoded.samples).unwrap()).abs() < 1e-4);
+        assert!((result.rms - edit::rms(&decoded.samples).unwrap()).abs() < 1e-4);
+
+        let aiff = directory.join("trimmed.aiff");
+        let result = edit_file(
+            &fixture("tone.wav"),
+            aiff.to_str().unwrap(),
+            writer::Subtype::Float32,
+            &edit::FileEditOptions {
+                start_seconds: 0.05,
+                end_seconds: Some(0.15),
+                gain_db: Some(-3.0),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.frames, 4_410);
+        assert_eq!(result.bytes, std::fs::metadata(&aiff).unwrap().len());
+        let decoded = audio::decode(aiff.to_str().unwrap()).unwrap();
+        assert_eq!(decoded.samples.len(), 4_410 * 2);
+        assert!((result.peak - edit::peak(&decoded.samples).unwrap()).abs() < 1e-6);
+
+        let bad_flac = directory.join("bad.flac");
+        let error = edit_file(
+            directory.join("missing.wav").to_str().unwrap(),
+            bad_flac.to_str().unwrap(),
+            writer::Subtype::Float32,
+            &edit::FileEditOptions::default(),
+            None,
+        )
+        .unwrap_err();
+        assert!(error.contains("FLAC"), "{error}");
+        assert!(!error.contains("Cannot open"), "{error}");
+        assert!(!bad_flac.exists());
+
+        let error = edit_file(
+            directory.join("missing.wav").to_str().unwrap(),
+            directory.join("bad.wav").to_str().unwrap(),
+            writer::Subtype::Pcm16,
+            &edit::FileEditOptions::default(),
+            Some(3.0),
+        )
+        .unwrap_err();
+        assert!(error.contains("lufs"), "{error}");
+        assert!(!error.contains("Cannot open"), "{error}");
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn mix_files_resamples_mixes_and_normalizes() {
+        let directory = temp_dir("mix");
+        let mono_path = directory.join("mono.wav");
+        let mono_samples: Vec<f32> = (0..5_513)
+            .map(|index| (index as f32 * 0.05).sin() * 0.25)
+            .collect();
+        writer::write(
+            mono_path.to_str().unwrap(),
+            &mono_samples,
+            1,
+            22_050,
+            writer::Subtype::Pcm16,
+        )
+        .unwrap();
+        let output = directory.join("mix.flac");
+        let inputs = vec![fixture("tone.wav"), mono_path.to_str().unwrap().to_string()];
+        let summary = mix_files(
+            output.to_str().unwrap(),
+            &inputs,
+            &[-6.0, 0.0],
+            true,
+            writer::Subtype::Pcm16,
+        )
+        .unwrap();
+        assert_eq!(summary.sample_rate, 44_100);
+        assert_eq!(summary.channels, 2);
+        assert_eq!(summary.frames, 11_026);
+        assert!((summary.duration_seconds - summary.frames as f64 / 44_100.0).abs() < 1e-12);
+        assert_eq!(summary.bytes, std::fs::metadata(&output).unwrap().len());
+        let decoded = audio::decode(output.to_str().unwrap()).unwrap();
+        assert_eq!((decoded.sample_rate, decoded.channels), (44_100, 2));
+        assert_eq!(decoded.samples.len() as u64, summary.frames * 2);
+        assert!((summary.peak - 1.0).abs() < 1e-3, "{}", summary.peak);
+        assert!((summary.peak - edit::peak(&decoded.samples).unwrap()).abs() < 1e-3);
+        assert!(summary.rms > 0.0);
+
+        let error = mix_files(
+            directory.join("bad.mp3").to_str().unwrap(),
+            &inputs,
+            &[0.0, 0.0],
+            false,
+            writer::Subtype::Pcm16,
+        )
+        .unwrap_err();
+        assert!(error.contains("Unsupported output format"), "{error}");
+        assert!(!error.contains("Cannot open"), "{error}");
+
+        let missing = vec![
+            directory.join("missing1.wav").to_str().unwrap().to_string(),
+            directory.join("missing2.wav").to_str().unwrap().to_string(),
+        ];
+        let error = mix_files(
+            directory.join("bad.flac").to_str().unwrap(),
+            &missing,
+            &[0.0, 0.0],
+            false,
+            writer::Subtype::Float32,
+        )
+        .unwrap_err();
+        assert!(error.contains("FLAC"), "{error}");
+        assert!(!error.contains("Cannot open"), "{error}");
+
+        let error = mix_files(
+            output.to_str().unwrap(),
+            &inputs[..1],
+            &[0.0],
+            false,
+            writer::Subtype::Pcm16,
+        )
+        .unwrap_err();
+        assert!(error.contains("two"), "{error}");
+        let error = mix_files(
+            output.to_str().unwrap(),
+            &inputs,
+            &[0.0],
+            false,
+            writer::Subtype::Pcm16,
+        )
+        .unwrap_err();
+        assert!(error.contains("gains_db"), "{error}");
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn stream_levels_reports_no_lufs_below_8khz() {
+        let directory = temp_dir("levels_rate");
+        let path = directory.join("low_rate.wav");
+        let samples: Vec<f32> = (0..1_000)
+            .map(|index| (index as f32 * 0.2).sin() * 0.5)
+            .collect();
+        writer::write(
+            path.to_str().unwrap(),
+            &samples,
+            1,
+            4_000,
+            writer::Subtype::Pcm16,
+        )
+        .unwrap();
+        let levels = stream_levels(path.to_str().unwrap()).unwrap();
+        assert!(levels.peak > 0.0);
+        assert_eq!(levels.lufs, None);
+        let json: serde_json::Value =
+            serde_json::from_str(&levels_output("low_rate.wav", &levels, true)).unwrap();
+        assert!(json["lufs"].is_null());
+        std::fs::remove_dir_all(&directory).ok();
     }
 
     #[test]

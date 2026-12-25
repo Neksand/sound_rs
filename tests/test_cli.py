@@ -90,6 +90,7 @@ class CliTests(unittest.TestCase):
                 "rms",
                 "peak_db",
                 "rms_db",
+                "lufs",
             },
         )
         self.assertEqual((data["sample_rate"], data["channels"]), (44100, 2))
@@ -99,6 +100,9 @@ class CliTests(unittest.TestCase):
         self.assertGreater(data["rms"], 0)
         self.assertAlmostEqual(data["peak_db"], 20 * math.log10(data["peak"]), places=9)
         self.assertAlmostEqual(data["rms_db"], 20 * math.log10(data["rms"]), places=9)
+        self.assertIsInstance(data["lufs"], float)
+        self.assertTrue(math.isfinite(data["lufs"]))
+        self.assertLess(data["lufs"], 0)
 
         human = run_cli("levels", FIXTURES / "tone.wav")
         self.assertEqual(human.returncode, 0, human.stderr)
@@ -106,6 +110,9 @@ class CliTests(unittest.TestCase):
         self.assertIn("frames       11025", human.stdout)
         self.assertIn("peak", human.stdout)
         self.assertIn("rms", human.stdout)
+        self.assertIn("lufs", human.stdout)
+        self.assertIn("LUFS", human.stdout)
+        self.assertIn(f"{data['lufs']:.2f} LUFS", human.stdout)
 
     def test_levels_zero_frame_json_reports_nulls(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -127,8 +134,12 @@ class CliTests(unittest.TestCase):
             self.assertEqual(data["rms"], 0.0)
             self.assertIsNone(data["peak_db"])
             self.assertIsNone(data["rms_db"])
+            self.assertIsNone(data["lufs"])
             for key in ("duration_seconds", "peak", "rms"):
                 self.assertTrue(math.isfinite(data[key]), (key, data[key]))
+            human = run_cli("levels", empty)
+            self.assertEqual(human.returncode, 0, human.stderr)
+            self.assertIn("-inf LUFS", human.stdout)
 
     def test_convert_failure_leaves_no_temp_files(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -242,9 +253,192 @@ class CliTests(unittest.TestCase):
             for command in ("convert", "edit"):
                 result = run_cli(command, missing, output)
                 self.assertEqual(result.returncode, 1, (command, result.stderr))
-                self.assertIn("Only .wav", result.stderr)
+                self.assertIn("Unsupported output format", result.stderr)
                 self.assertNotIn("Cannot open", result.stderr)
                 self.assertFalse(output.exists())
+            result = run_cli("mix", output, missing, missing)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("Unsupported output format", result.stderr)
+            self.assertNotIn("Cannot open", result.stderr)
+            self.assertFalse(output.exists())
+
+            bad_flac = pathlib.Path(directory) / "bad.flac"
+            for command in ("convert", "edit"):
+                result = run_cli(
+                    command, missing, bad_flac, "--subtype", "float32"
+                )
+                self.assertEqual(result.returncode, 1, (command, result.stderr))
+                self.assertIn("FLAC", result.stderr)
+                self.assertNotIn("Cannot open", result.stderr)
+                self.assertFalse(bad_flac.exists())
+            result = run_cli(
+                "mix", bad_flac, missing, missing, "--subtype", "float32"
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("FLAC", result.stderr)
+            self.assertNotIn("Cannot open", result.stderr)
+            self.assertFalse(bad_flac.exists())
+
+    def test_convert_writes_flac_and_aiff(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory = pathlib.Path(directory)
+            for name, subtype in (("out.flac", "pcm24"), ("out.aiff", "float32")):
+                output = directory / name
+                result = run_cli(
+                    "convert",
+                    FIXTURES / "tone.wav",
+                    output,
+                    "--sample-rate", "22050",
+                    "--mono",
+                    "--subtype", subtype,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                audio, rate = sound_rs.load(output)
+                self.assertEqual((rate, audio.shape[1]), (22050, 1))
+                self.assertAlmostEqual(len(audio) / rate, 0.25, places=2)
+                self.assertGreater(output.stat().st_size, 0)
+
+                levels = run_cli("levels", output, "--json")
+                self.assertEqual(levels.returncode, 0, levels.stderr)
+                data = json.loads(levels.stdout)
+                self.assertEqual((data["sample_rate"], data["channels"]), (22050, 1))
+                self.assertIsNotNone(data["lufs"])
+
+    def test_edit_writes_flac_and_aiff_and_normalizes_lufs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory = pathlib.Path(directory)
+            output = directory / "edited.flac"
+            result = run_cli(
+                "edit",
+                FIXTURES / "tone.wav",
+                output,
+                "--fade-in", "0.02",
+                "--fade-out", "0.02",
+                "--normalize-lufs", "-20",
+                "--subtype", "pcm24",
+                "--json",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            summary = json.loads(result.stdout)
+            self.assertEqual(summary["frames"], 11025)
+            self.assertEqual(summary["subtype"], "pcm24")
+            self.assertGreater(summary["peak"], 0)
+            self.assertGreater(summary["rms"], 0)
+            self.assertEqual(summary["bytes"], output.stat().st_size)
+            audio, rate = sound_rs.load(output)
+            self.assertEqual((rate, audio.shape), (44100, (11025, 2)))
+
+            levels = run_cli("levels", output, "--json")
+            self.assertEqual(levels.returncode, 0, levels.stderr)
+            measured = json.loads(levels.stdout)["lufs"]
+            self.assertAlmostEqual(measured, -20.0, places=1)
+
+            aiff = directory / "trimmed.aiff"
+            result = run_cli(
+                "edit",
+                FIXTURES / "tone.wav",
+                aiff,
+                "--start", "0.05",
+                "--end", "0.15",
+                "--gain", "-3",
+                "--subtype", "float32",
+                "--json",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            summary = json.loads(result.stdout)
+            self.assertEqual(summary["frames"], 4410)
+            self.assertEqual(summary["subtype"], "float32")
+            audio, rate = sound_rs.load(aiff)
+            self.assertEqual((rate, audio.shape), (44100, (4410, 2)))
+
+            human = run_cli(
+                "edit", FIXTURES / "tone.wav", directory / "h.aiff"
+            )
+            self.assertEqual(human.returncode, 0, human.stderr)
+            self.assertTrue(human.stdout.startswith("wrote "))
+
+    def test_edit_normalize_lufs_bad_values_exit_two(self):
+        for value in ("1", "-101", "NaN", "-inf"):
+            result = run_cli(
+                "edit",
+                "a.wav",
+                "b.wav",
+                "--normalize-lufs", value,
+            )
+            self.assertEqual(result.returncode, 2, (value, result.stderr))
+            self.assertIn("--normalize-lufs", result.stderr)
+        result = run_cli("edit", "a.wav", "b.wav", "--normalize-lufs")
+        self.assertEqual(result.returncode, 2, result.stderr)
+
+    def test_mix_writes_flac_and_aiff_with_summary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory = pathlib.Path(directory)
+            mono = directory / "mono.wav"
+            result = run_cli(
+                "convert",
+                FIXTURES / "tone.wav",
+                mono,
+                "--sample-rate", "22050",
+                "--mono",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+            output = directory / "mix.flac"
+            result = run_cli(
+                "mix",
+                output,
+                FIXTURES / "tone.wav",
+                mono,
+                "--normalize",
+                "--subtype", "pcm16",
+                "--json",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            summary = json.loads(result.stdout)
+            self.assertEqual(
+                set(summary),
+                {
+                    "output", "inputs", "subtype", "sample_rate", "channels",
+                    "frames", "duration_seconds", "peak", "rms", "bytes",
+                },
+            )
+            self.assertEqual(summary["output"], str(output))
+            self.assertEqual(summary["inputs"], [str(FIXTURES / "tone.wav"), str(mono)])
+            self.assertEqual(summary["subtype"], "pcm16")
+            self.assertEqual((summary["sample_rate"], summary["channels"]), (44100, 2))
+            self.assertIn(summary["frames"], (11025, 11026))
+            self.assertAlmostEqual(
+                summary["duration_seconds"], summary["frames"] / 44100, places=9
+            )
+            self.assertAlmostEqual(summary["peak"], 1.0, places=3)
+            self.assertGreater(summary["rms"], 0)
+            self.assertEqual(summary["bytes"], output.stat().st_size)
+            audio, rate = sound_rs.load(output)
+            self.assertEqual((rate, audio.shape), (44100, (summary["frames"], 2)))
+
+            aiff = directory / "mix.aiff"
+            result = run_cli(
+                "mix",
+                aiff,
+                FIXTURES / "tone.wav",
+                FIXTURES / "tone.flac",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(result.stdout.startswith("wrote "))
+            audio, rate = sound_rs.load(aiff)
+            self.assertEqual((rate, audio.shape), (44100, (11025, 2)))
+
+    def test_mix_bad_usage_exits_two(self):
+        for bad in (
+            ("mix",),
+            ("mix", "out.wav"),
+            ("mix", "out.wav", FIXTURES / "tone.wav"),
+            ("mix", "out.wav", FIXTURES / "tone.wav", FIXTURES / "tone.wav", "--subtype", "mp3"),
+            ("mix", "out.wav", FIXTURES / "tone.wav", FIXTURES / "tone.wav", "--nope"),
+        ):
+            result = run_cli(*bad)
+            self.assertEqual(result.returncode, 2, (bad, result.stderr))
+            self.assertTrue(result.stderr.startswith("soundrs:"), result.stderr)
 
 
 if __name__ == "__main__":
