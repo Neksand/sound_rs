@@ -1144,10 +1144,12 @@ name = "sound_rs"
 version = "0.9.7"
 dependencies = [
  "cpal",
+ "num-complex",
  "numpy",
  "proptest",
  "pyo3",
  "rayon",
+ "realfft",
  "rtrb",
  "rubato",
  "serde_json",

@@ -7,10 +7,12 @@
 mod audio;
 mod cli;
 mod decoder;
+mod dsp;
 mod edit;
 mod mcp;
 mod player;
 mod recorder;
+mod spectral;
 mod writer;
 
 use player::Player;
