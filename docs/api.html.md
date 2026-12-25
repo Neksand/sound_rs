@@ -184,10 +184,16 @@ open("take.wav", "wb").write(raw)
 ## load_bytes
 
 ```
-sound_rs.load_bytes(data: bytes) -> tuple[numpy.ndarray, int]
+sound_rs.load_bytes(
+    data: bytes,
+    sample_rate: int | None = None,
+    mono: bool = False,
+    offset: float = 0.0,
+    duration: float | None = None,
+) -> tuple[numpy.ndarray, int]
 ```
 
-Decodes bytes to a float32 `(frames, channels)` array and its sample rate. AAC-in-MP4 priming is read from the buffer's edit list. MP3 uses the same Symphonia path as a full-file `load`. Malformed data can raise `SoundRsError(code="format")`; an unexpected EOF may yield a decodable prefix.
+Decodes bytes to a float32 `(frames, channels)` array and its sample rate, with the same optional resampling, mono folding and windowing (`offset`, `duration`) as [load](#load). AAC-in-MP4 priming is read from the buffer's edit list. MP3 uses the same Symphonia path as a full-file `load`. Malformed data can raise `SoundRsError(code="format")`; an unexpected EOF may yield a decodable prefix.
 
 ## trim
 
@@ -339,9 +345,11 @@ Incremental decoder for files larger than memory. Returns float32 `(frames, chan
 | sample_rate | int | Output rate after optional resampling |
 | channels | int | Output channel count; AAC is primed so this is known before the first read |
 | duration | float \| None | Container duration when available |
+| position | float | Current output read position in seconds |
 | block_frames | int | Default block size used by iteration and  read() |
-| read(frames=None) | ndarray | Up to  frames ; empty  (0, channels)  at EOF; an oversized request that overflows the sample count raises  usage  and leaves the decoder usable |
-| close() | None | Releases the decoder; later reads raise  usage |
+| read(frames=None) | ndarray | Up to  frames ; empty  (0, channels)  at EOF; releases the GIL; an oversized request that overflows the sample count raises  usage  and leaves the decoder usable |
+| seek(seconds) | None | Seeks to  seconds  (finite, non-negative), resets resampler state and clears buffered audio; releases the GIL |
+| close() | None | Releases the decoder; later reads or seeks raise  usage |
 
 Iteration returns blocks until EOF. The object is a context manager. A valid zero-frame file yields no blocks. For AAC-in-MP4, the streaming path can trim tail padding that a whole-file `load` may retain.
 

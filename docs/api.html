@@ -210,11 +210,19 @@ GIL. Useful for HTTP responses, object storage and tests.</p>
 <pre data-lang=""><code>raw = sound_rs.write_bytes(audio, rate, subtype=<span class="tok-str">&quot;pcm24&quot;</span>)
 open(<span class="tok-str">&quot;take.wav&quot;</span>, <span class="tok-str">&quot;wb&quot;</span>).write(raw)</code></pre>
 <h2 id="load-bytes">load_bytes</h2>
-<pre data-lang=""><code>sound_rs.load_bytes(data: bytes) -&gt; tuple[numpy.ndarray, int]</code></pre>
-<p>Decodes bytes to a float32 <code>(frames, channels)</code> array and its sample rate.
-AAC-in-MP4 priming is read from the buffer's edit list. MP3 uses the same Symphonia path as a
-full-file <code>load</code>. Malformed data can raise <code>SoundRsError(code="format")</code>;
-an unexpected EOF may yield a decodable prefix.</p>
+<pre data-lang=""><code>sound_rs.load_bytes(
+    data: bytes,
+    sample_rate: int | <span class="tok-key">None</span> = <span class="tok-key">None</span>,
+    mono: bool = <span class="tok-key">False</span>,
+    offset: float = <span class="tok-num">0.0</span>,
+    duration: float | <span class="tok-key">None</span> = <span class="tok-key">None</span>,
+) -&gt; tuple[numpy.ndarray, int]</code></pre>
+<p>Decodes bytes to a float32 <code>(frames, channels)</code> array and its sample rate, with
+the same optional resampling, mono folding and windowing (<code>offset</code>,
+<code>duration</code>) as <a href="#load">load</a>. AAC-in-MP4 priming is read from the
+buffer's edit list. MP3 uses the same Symphonia path as a full-file <code>load</code>.
+Malformed data can raise <code>SoundRsError(code="format")</code>; an unexpected EOF may yield
+a decodable prefix.</p>
 
 <h2 id="trim">trim</h2>
 <pre data-lang=""><code>sound_rs.trim(audio, start: int = <span class="tok-num">0</span>, end: int | <span class="tok-key">None</span> = <span class="tok-key">None</span>) -&gt; numpy.ndarray</code></pre>
@@ -332,9 +340,11 @@ there is no microphone or the OS denies access.</p>
   <tr><td class="num">sample_rate</td><td>int</td><td>Output rate after optional resampling</td></tr>
   <tr><td class="num">channels</td><td>int</td><td>Output channel count; AAC is primed so this is known before the first read</td></tr>
   <tr><td class="num">duration</td><td>float | None</td><td>Container duration when available</td></tr>
+  <tr><td class="num">position</td><td>float</td><td>Current output read position in seconds</td></tr>
   <tr><td class="num">block_frames</td><td>int</td><td>Default block size used by iteration and <code>read()</code></td></tr>
-  <tr><td class="num">read(frames=None)</td><td>ndarray</td><td>Up to <code>frames</code>; empty <code>(0, channels)</code> at EOF; an oversized request that overflows the sample count raises <code>usage</code> and leaves the decoder usable</td></tr>
-  <tr><td class="num">close()</td><td>None</td><td>Releases the decoder; later reads raise <code>usage</code></td></tr>
+  <tr><td class="num">read(frames=None)</td><td>ndarray</td><td>Up to <code>frames</code>; empty <code>(0, channels)</code> at EOF; releases the GIL; an oversized request that overflows the sample count raises <code>usage</code> and leaves the decoder usable</td></tr>
+  <tr><td class="num">seek(seconds)</td><td>None</td><td>Seeks to <code>seconds</code> (finite, non-negative), resets resampler state and clears buffered audio; releases the GIL</td></tr>
+  <tr><td class="num">close()</td><td>None</td><td>Releases the decoder; later reads or seeks raise <code>usage</code></td></tr>
 </table>
 <p>Iteration returns blocks until EOF. The object is a context manager. A valid zero-frame
 file yields no blocks. For AAC-in-MP4, the streaming path can trim tail padding that a

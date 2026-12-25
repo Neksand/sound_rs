@@ -977,12 +977,20 @@ open("take.wav", "wb").write(raw)
 """) + """
 <h2 id="load-bytes">load_bytes</h2>
 """ + code("""
-sound_rs.load_bytes(data: bytes) -> tuple[numpy.ndarray, int]
+sound_rs.load_bytes(
+    data: bytes,
+    sample_rate: int | None = None,
+    mono: bool = False,
+    offset: float = 0.0,
+    duration: float | None = None,
+) -> tuple[numpy.ndarray, int]
 """) + """
-<p>Decodes bytes to a float32 <code>(frames, channels)</code> array and its sample rate.
-AAC-in-MP4 priming is read from the buffer's edit list. MP3 uses the same Symphonia path as a
-full-file <code>load</code>. Malformed data can raise <code>SoundRsError(code="format")</code>;
-an unexpected EOF may yield a decodable prefix.</p>
+<p>Decodes bytes to a float32 <code>(frames, channels)</code> array and its sample rate, with
+the same optional resampling, mono folding and windowing (<code>offset</code>,
+<code>duration</code>) as <a href="#load">load</a>. AAC-in-MP4 priming is read from the
+buffer's edit list. MP3 uses the same Symphonia path as a full-file <code>load</code>.
+Malformed data can raise <code>SoundRsError(code="format")</code>; an unexpected EOF may yield
+a decodable prefix.</p>
 
 <h2 id="trim">trim</h2>
 """ + code("""
@@ -1136,9 +1144,11 @@ sound_rs.Decoder(file_path, block_frames: int = 48000,
   <tr><td class="num">sample_rate</td><td>int</td><td>Output rate after optional resampling</td></tr>
   <tr><td class="num">channels</td><td>int</td><td>Output channel count; AAC is primed so this is known before the first read</td></tr>
   <tr><td class="num">duration</td><td>float | None</td><td>Container duration when available</td></tr>
+  <tr><td class="num">position</td><td>float</td><td>Current output read position in seconds</td></tr>
   <tr><td class="num">block_frames</td><td>int</td><td>Default block size used by iteration and <code>read()</code></td></tr>
-  <tr><td class="num">read(frames=None)</td><td>ndarray</td><td>Up to <code>frames</code>; empty <code>(0, channels)</code> at EOF; an oversized request that overflows the sample count raises <code>usage</code> and leaves the decoder usable</td></tr>
-  <tr><td class="num">close()</td><td>None</td><td>Releases the decoder; later reads raise <code>usage</code></td></tr>
+  <tr><td class="num">read(frames=None)</td><td>ndarray</td><td>Up to <code>frames</code>; empty <code>(0, channels)</code> at EOF; releases the GIL; an oversized request that overflows the sample count raises <code>usage</code> and leaves the decoder usable</td></tr>
+  <tr><td class="num">seek(seconds)</td><td>None</td><td>Seeks to <code>seconds</code> (finite, non-negative), resets resampler state and clears buffered audio; releases the GIL</td></tr>
+  <tr><td class="num">close()</td><td>None</td><td>Releases the decoder; later reads or seeks raise <code>usage</code></td></tr>
 </table>
 <p>Iteration returns blocks until EOF. The object is a context manager. A valid zero-frame
 file yields no blocks. For AAC-in-MP4, the streaming path can trim tail padding that a
@@ -1817,7 +1827,8 @@ Usage
   soundrs <command> [options]
   soundrs play <file> [--device <name>] [--volume <0-4>]
   soundrs info <file> [--json]
-  soundrs convert <input> <output.wav> [--subtype pcm16|pcm24|float32]
+  soundrs levels <file> [--json]
+  soundrs convert <input> <output.wav> [--subtype pcm16|pcm24|float32] [--sample-rate <hz>] [--mono]
   soundrs edit <input> <output.wav> [edit options]
   soundrs devices
   soundrs docs
@@ -1832,8 +1843,12 @@ Commands
   info     Sample rate, channels and duration.
            Reads the header when complete; decodes only when duration/format info is missing.
            --json            one line of JSON instead of the human output
+  levels   Measure peak, RMS and decibel levels in a streaming pass.
+           --json            one line of JSON instead of the human output
   convert  Decode any supported file and write it as WAV.
            --subtype pcm16|pcm24|float32   sample format, default pcm16
+           --sample-rate <hz>              resample to this rate
+           --mono                          downmix to mono
   edit     Trim, gain, fade and normalize, then write WAV.
            --start <s> --end <s>            trim window in seconds (end defaults to file end)
            --gain <db>                      amplitude gain in dB (10 ** (db / 20))
@@ -1844,7 +1859,7 @@ Commands
            Order: trim, gain, fade, normalize.
   devices  Output devices, one per line.
   docs     Print the documentation link.
-  mcp      Run the Model Context Protocol stdio server (audio_info, convert, edit_audio).
+  mcp      Run the Model Context Protocol stdio server (audio_info, audio_levels, convert, edit_audio).
 
 Links
   Documentation  https://neksand.github.io/sound_rs/
@@ -1855,10 +1870,11 @@ Links
   <tr><th>Command</th><th>What it does</th></tr>
   <tr><td class="num">soundrs play FILE</td><td>Plays a file and waits. <code>--device</code> picks an output device, <code>--volume</code> takes 0…4.</td></tr>
   <tr><td class="num">soundrs info FILE [--json]</td><td>Sample rate, channel count and duration; reads the header when complete and decodes only when duration or format information is missing. <code>--json</code> prints one machine-readable line with frames, codec and bit depth.</td></tr>
-  <tr><td class="num">soundrs convert IN OUT.wav</td><td>Decodes any supported input and writes PCM16, PCM24 or float32 WAV via <code>--subtype</code>.</td></tr>
+  <tr><td class="num">soundrs levels FILE [--json]</td><td>Measures peak, RMS and dBFS levels in a bounded-memory streaming pass.</td></tr>
+  <tr><td class="num">soundrs convert IN OUT.wav</td><td>Streams any supported input to PCM16, PCM24 or float32 WAV in bounded memory via <code>--subtype</code>, with optional <code>--sample-rate</code> and <code>--mono</code>.</td></tr>
   <tr><td class="num">soundrs edit IN OUT.wav [options]</td><td>Decodes any supported input, applies trim (<code>--start</code>/<code>--end</code> seconds), gain in dB (<code>--gain</code>), linear fades in seconds (<code>--fade-in</code>/<code>--fade-out</code>) and/or normalize (<code>--normalize PEAK</code>) in that fixed order, then writes WAV. <code>--json</code> prints one JSON summary with frames, duration, peak, RMS and bytes.</td></tr>
   <tr><td class="num">soundrs devices</td><td>Output devices, the default marked with <code>*</code>.</td></tr>
-  <tr><td class="num">soundrs mcp</td><td>Starts the MCP stdio server with <code>audio_info</code>, <code>convert</code> and <code>edit_audio</code> tools.</td></tr>
+  <tr><td class="num">soundrs mcp</td><td>Starts the MCP stdio server with <code>audio_info</code>, <code>audio_levels</code>, <code>convert</code> and <code>edit_audio</code> tools.</td></tr>
   <tr><td class="num">soundrs docs</td><td>Prints the documentation URL, for scripts and <code>open $(soundrs docs)</code>.</td></tr>
   <tr><td class="num">soundrs --version</td><td>Version on one line, safe to parse.</td></tr>
 </table>
@@ -1904,7 +1920,8 @@ $ soundrs info podcast.m4a --json
 an audio device. Tools:</p>
 <ul>
   <li><code>audio_info(path)</code> — sample rate, channels, duration, frames, codec and bit depth as JSON text.</li>
-  <li><code>convert(input, output, subtype=)</code> — decode any supported file to WAV.</li>
+  <li><code>audio_levels(path)</code> — peak, RMS, dBFS levels, frames and duration measured in a bounded-memory streaming pass.</li>
+  <li><code>convert(input, output, subtype=, sample_rate=, mono=)</code> — stream any supported file to WAV with optional resampling and mono downmix.</li>
   <li><code>edit_audio(input, output, subtype=, start_seconds=, end_seconds=, gain_db=, fade_in_seconds=, fade_out_seconds=, normalize_peak=)</code> — decode, apply trim → gain → fade → normalize in seconds/dB/linear peak, write WAV and return a JSON summary with frames, duration, peak, RMS and bytes.</li>
 </ul>
 """ + code("""

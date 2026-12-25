@@ -135,6 +135,32 @@ class EdgeCaseTests(unittest.TestCase):
         self.assertAlmostEqual(sound_rs.rms(audio), 12.5**0.5, places=14)
         self.assertNotEqual(sound_rs.rms(audio), float(np.float32(12.5**0.5)))
 
+    def test_load_bytes_options_match_load_and_validate_inputs(self):
+        for name in ("tone.wav", "tone.flac", "tone.mp3", "tone.m4a"):
+            path = FIXTURES / name
+            raw = path.read_bytes()
+            with self.subTest(fixture=name):
+                expected, exp_rate = sound_rs.load(
+                    path, sample_rate=16000, mono=True, offset=0.05, duration=0.1
+                )
+                actual, act_rate = sound_rs.load_bytes(
+                    raw, sample_rate=16000, mono=True, offset=0.05, duration=0.1
+                )
+                self.assertEqual(act_rate, exp_rate)
+                np.testing.assert_array_equal(actual, expected)
+
+        raw = (FIXTURES / "tone.wav").read_bytes()
+        for kwargs in (
+            {"sample_rate": 0},
+            {"offset": -0.1},
+            {"offset": float("nan")},
+            {"duration": -0.1},
+            {"duration": float("inf")},
+        ):
+            with self.subTest(**kwargs), self.assertRaises(sound_rs.SoundRsError) as raised:
+                sound_rs.load_bytes(raw, **kwargs)
+            self.assertEqual(raised.exception.code, "usage")
+
     def test_module_metadata_is_available_to_introspection(self):
         self.assertTrue(sound_rs.__doc__)
         self.assertIn("trim", sound_rs.__doc__)

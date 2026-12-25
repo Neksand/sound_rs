@@ -738,6 +738,32 @@ fn probe<'py>(py: Python<'py>, file_path: PathBuf) -> PyResult<Bound<'py, PyDict
     Ok(result)
 }
 
+fn load_options(
+    sample_rate: Option<u32>,
+    mono: bool,
+    offset: f64,
+    duration: Option<f64>,
+) -> PyResult<audio::LoadOptions> {
+    if sample_rate == Some(0) {
+        return Err(error_with(
+            "usage",
+            "sample_rate must be positive".to_string(),
+        ));
+    }
+    if !offset.is_finite() || offset < 0.0 || duration.is_some_and(|d| !d.is_finite() || d < 0.0) {
+        return Err(error_with(
+            "usage",
+            "offset and duration must be finite and non-negative".to_string(),
+        ));
+    }
+    Ok(audio::LoadOptions {
+        sample_rate,
+        mono,
+        offset,
+        duration,
+    })
+}
+
 /// Decode a file to `(array, sample_rate)`, shape `(frames, channels)`, float32.
 ///
 /// `sample_rate` resamples, `mono` folds every channel into one, `offset` and
@@ -752,25 +778,8 @@ fn load<'py>(
     offset: f64,
     duration: Option<f64>,
 ) -> PyResult<(Bound<'py, PyAny>, u32)> {
-    if sample_rate == Some(0) {
-        return Err(error_with(
-            "usage",
-            "sample_rate must be positive".to_string(),
-        ));
-    }
-    if !offset.is_finite() || offset < 0.0 || duration.is_some_and(|d| !d.is_finite() || d < 0.0) {
-        return Err(error_with(
-            "usage",
-            "offset and duration must be finite and non-negative".to_string(),
-        ));
-    }
+    let options = load_options(sample_rate, mono, offset, duration)?;
     let file_path = path_string(file_path)?;
-    let options = audio::LoadOptions {
-        sample_rate,
-        mono,
-        offset,
-        duration,
-    };
     let audio = py
         .detach(|| audio::decode_with_options(&file_path, options))
         .map_err(error)?;
@@ -802,11 +811,22 @@ pub(crate) fn into_array(py: Python<'_>, audio: audio::Audio) -> PyResult<(Bound
 }
 
 /// Decode audio bytes already in memory. Returns the same shape and rate as
-/// `load`. MP4 priming is read from the bytes; all MP3 paths use Symphonia.
+/// `load`, with optional resampling, mono folding and windowed decoding.
+/// MP4 priming is read from the bytes; all MP3 paths use Symphonia.
 #[pyfunction]
-#[pyo3(signature = (data))]
-fn load_bytes<'py>(py: Python<'py>, data: &[u8]) -> PyResult<(Bound<'py, PyAny>, u32)> {
-    let audio = py.detach(|| audio::decode_bytes(data)).map_err(error)?;
+#[pyo3(signature = (data, sample_rate=None, mono=false, offset=0.0, duration=None))]
+fn load_bytes<'py>(
+    py: Python<'py>,
+    data: &[u8],
+    sample_rate: Option<u32>,
+    mono: bool,
+    offset: f64,
+    duration: Option<f64>,
+) -> PyResult<(Bound<'py, PyAny>, u32)> {
+    let options = load_options(sample_rate, mono, offset, duration)?;
+    let audio = py
+        .detach(|| audio::decode_bytes_with_options(data, options))
+        .map_err(error)?;
     into_array(py, audio)
 }
 

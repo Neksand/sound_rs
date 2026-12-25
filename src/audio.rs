@@ -589,8 +589,9 @@ fn decode_bytes_range(data: &[u8], offset: f64, duration: Option<f64>) -> Result
     })
 }
 
-/// Decodes bytes that are already in memory. Used by `load_bytes` and by the
-/// decoder fuzz test, which cannot afford a temp file per case.
+/// Decodes bytes that are already in memory. Used by tests and the decoder
+/// fuzz test, which cannot afford a temp file per case.
+#[cfg(test)]
 pub(crate) fn decode_bytes(data: &[u8]) -> Result<Audio, String> {
     decode_bytes_with_options(data, LoadOptions::default())
 }

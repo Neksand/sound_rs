@@ -87,8 +87,18 @@ def write(
     File failures use code="io". Encoding and disk I/O release the GIL.
     """
 
-def load_bytes(data: bytes) -> Tuple[npt.NDArray[np.float32], int]:
-    """Decode audio that is already in memory."""
+def load_bytes(
+    data: bytes,
+    sample_rate: Optional[int] = None,
+    mono: bool = False,
+    offset: float = 0.0,
+    duration: Optional[float] = None,
+) -> Tuple[npt.NDArray[np.float32], int]:
+    """Decode audio that is already in memory.
+
+    Supports the same `sample_rate`, `mono`, `offset` and `duration` options
+    and validation as `load`.
+    """
 
 def write_bytes(
     audio: npt.NDArray[np.float32],
@@ -250,6 +260,8 @@ class Decoder:
     @property
     def duration(self) -> Optional[float]: ...
     @property
+    def position(self) -> float: ...
+    @property
     def block_frames(self) -> int: ...
     def read(self, frames: Optional[int] = None) -> npt.NDArray[np.float32]:
         """Read up to `frames` frames; returns an empty block at EOF.
@@ -257,6 +269,8 @@ class Decoder:
         An oversized request that overflows the sample count raises
         SoundRsError(code="usage") and leaves the decoder usable.
         """
+    def seek(self, seconds: float) -> None:
+        """Seek to `seconds` from the start of the stream, clearing buffered audio."""
     def close(self) -> None: ...
     def __iter__(self) -> Decoder: ...
     def __next__(self) -> npt.NDArray[np.float32]: ...

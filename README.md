@@ -168,7 +168,8 @@ python bench/run.py --compare --no-audio   # device-free subset
 - **Decode to NumPy:** `load(path, sample_rate=, mono=, offset=, duration=)` — resample to
   16 kHz mono in one call, or decode only a window
 - **Streaming decoder:** `Decoder(path, block_frames=, sample_rate=, mono=)` iterates
-  fixed-size float32 blocks with bounded memory and retained resampler state
+  fixed-size float32 blocks with bounded memory, retained resampler state, `seek()`/`position`
+  and GIL release
 - **Parallel decode:** `load_many(paths, sample_rate=, mono=, on_error="skip")` uses every
   core, releases the GIL and can leave `None` for corrupt files
 - **Recording:** `Recorder()` captures from the microphone; `record_to(path, seconds)`
@@ -201,10 +202,11 @@ python bench/run.py --compare --no-audio   # device-free subset
 - **No external decoder:** MP3, FLAC, OGG, AAC, Opus, ALAC, AIFF, CAF and WAV decoders are inside the wheel.
   Linux wheels bundle the ALSA runtime; source builds need ALSA development headers. NumPy is
   required for array APIs
-- **CLI and MCP:** `soundrs info --json`, `soundrs convert`, `soundrs edit`
+- **CLI and MCP:** `soundrs info --json`, `soundrs levels --json`, streaming
+  `soundrs convert` (`--sample-rate`, `--mono`), `soundrs edit`
   (trim/gain/fade/normalize with `--json` summary), and `soundrs mcp` with
-  `audio_info`, `convert` and `edit_audio` for agent tool calls without opening an
-  audio device
+  `audio_info`, `audio_levels`, `convert` and `edit_audio` for agent tool calls without
+  opening an audio device
 - **Typed:** ships `sound_rs.pyi` and `py.typed`, so editors autocomplete everything
 
 ---
@@ -234,9 +236,10 @@ soundrs --help       # commands and the documentation link
 soundrs devices      # output devices, default marked with *
 soundrs info a.flac  # rate, channels, duration; decodes if the header is incomplete
 soundrs info a.flac --json
-soundrs convert a.mp3 a.wav --subtype pcm24
+soundrs levels a.flac --json
+soundrs convert a.mp3 a.wav --subtype pcm24 --sample-rate 16000 --mono
 soundrs edit a.mp3 b.wav --start 5 --end 20 --fade-in 0.3 --fade-out 1 --gain -3 --normalize 0.9 --json
-soundrs mcp          # MCP stdio server for agents (audio_info, convert, edit_audio)
+soundrs mcp          # MCP stdio server for agents (audio_info, audio_levels, convert, edit_audio)
 soundrs play a.flac --volume 0.5
 soundrs docs         # prints https://neksand.github.io/sound_rs/
 ```
