@@ -32,7 +32,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <a class="brand" href="index.html">sound<span>_rs</span></a>
-  <span class="ver">v0.9.7</span>
+  <span class="ver">v0.10.0</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -161,15 +161,19 @@ returns an exit code. You do not call it from Python — see
 clipped. Subtypes: <code>pcm16</code>, <code>pcm24</code>, <code>float32</code>. Samples must
 be finite and the rate positive. See <a href="writing.html">Writing WAV files</a> for memory
 and RIFF limits.</p>
-<p>Only <code>.wav</code> is accepted so far; any other extension raises
-<code>SoundRsError</code> with <code>code="usage"</code>. Returns nothing.</p>
-<p>The sample rate and channel count must be positive and fit the WAV header. NaN and
-infinity, incomplete frames, and files too large for classic RIFF are rejected with
+<p>Writes <code>.wav</code>, <code>.flac</code> or <code>.aiff</code>/<code>.aif</code>/<code>.aifc</code>
+(chosen by file extension; pure Rust, no ffmpeg or libsndfile). Subtypes: <code>pcm16</code>,
+<code>pcm24</code>, <code>float32</code> (FLAC is integer lossless: <code>pcm16</code>/<code>pcm24</code>).
+Any other extension raises <code>SoundRsError</code> with <code>code="usage"</code>. Returns nothing.</p>
+<p>The sample rate and channel count must be positive and fit the container header. NaN and
+infinity, incomplete frames, and files too large for the container are rejected with
 <code>code="usage"</code> before opening the destination. A file-write failure has
 <code>code="io"</code>. Encoding and disk I/O release the GIL after copying the array.
 Read-only and strided float32 arrays are accepted; float64 remains a <code>TypeError</code>.</p>
 <pre data-lang=""><code>audio, rate = sound_rs.load(<span class="tok-str">&quot;take.flac&quot;</span>)
-sound_rs.write(<span class="tok-str">&quot;take.wav&quot;</span>, audio, rate, subtype=<span class="tok-str">&quot;pcm24&quot;</span>)</code></pre>
+sound_rs.write(<span class="tok-str">&quot;take.wav&quot;</span>, audio, rate, subtype=<span class="tok-str">&quot;pcm24&quot;</span>)
+sound_rs.write(<span class="tok-str">&quot;archive.flac&quot;</span>, audio, rate, subtype=<span class="tok-str">&quot;pcm24&quot;</span>)
+sound_rs.write(<span class="tok-str">&quot;master.aiff&quot;</span>, audio, rate, subtype=<span class="tok-str">&quot;float32&quot;</span>)</code></pre>
 <h2 id="wavwriter">WavWriter</h2>
 <pre data-lang=""><code>sound_rs.WavWriter(path, sample_rate: int, channels: int, subtype: str = <span class="tok-str">&quot;pcm16&quot;</span>)</code></pre>
 <p>Incremental WAV writer with bounded memory. It creates <code>path</code> (must end in
@@ -202,13 +206,18 @@ file; write to a temporary path and rename yourself if atomic replacement matter
         writer.write(block)
     print(writer.frames)</code></pre>
 <h2 id="write-bytes">write_bytes</h2>
-<pre data-lang=""><code>sound_rs.write_bytes(audio, sample_rate: int, subtype: str = <span class="tok-str">&quot;pcm16&quot;</span>) -&gt; bytes</code></pre>
+<pre data-lang=""><code>sound_rs.write_bytes(
+    audio,
+    sample_rate: int,
+    subtype: str = <span class="tok-str">&quot;pcm16&quot;</span>,
+    format: str = <span class="tok-str">&quot;wav&quot;</span>,
+) -&gt; bytes</code></pre>
 <p>Encodes the same <code>(frames,)</code> or <code>(frames, channels)</code> float32 input as
-<a href="#write">write</a> and returns the complete WAV file as <code>bytes</code>. Nothing is
-written to disk. Validation and error codes match <code>write</code>; encoding releases the
-GIL. Useful for HTTP responses, object storage and tests.</p>
-<pre data-lang=""><code>raw = sound_rs.write_bytes(audio, rate, subtype=<span class="tok-str">&quot;pcm24&quot;</span>)
-open(<span class="tok-str">&quot;take.wav&quot;</span>, <span class="tok-str">&quot;wb&quot;</span>).write(raw)</code></pre>
+<a href="#write">write</a> and returns the complete file as <code>bytes</code> in
+<code>wav</code>, <code>flac</code> or <code>aiff</code> format. Nothing is written to disk.
+Validation and error codes match <code>write</code>; encoding releases the GIL.</p>
+<pre data-lang=""><code>raw_wav = sound_rs.write_bytes(audio, rate, subtype=<span class="tok-str">&quot;pcm24&quot;</span>)
+raw_flac = sound_rs.write_bytes(audio, rate, subtype=<span class="tok-str">&quot;pcm16&quot;</span>, format=<span class="tok-str">&quot;flac&quot;</span>)</code></pre>
 <h2 id="load-bytes">load_bytes</h2>
 <pre data-lang=""><code>sound_rs.load_bytes(
     data: bytes,
@@ -303,8 +312,74 @@ print(level, <span class="tok-num">20</span> * math.log10(level) <span class="to
 <code>sqrt(mean(sample²))</code>, accumulated in f64 for stability and returned as a Python
 float with f64 precision (not rounded back through float32). Empty audio and silence return
 <code>0.0</code>. Non-finite input raises <code>SoundRsError(code="usage")</code>. RMS is an
-aggregate across channels, not a loudness standard (LUFS) and not a per-channel array.</p>
+aggregate across channels; for broadcast loudness use <a href="#lufs">lufs</a>.</p>
 <pre data-lang=""><code>print(sound_rs.rms(audio))</code></pre>
+<h2 id="mixing-and-silence">Mixing, channel tools &amp; silence</h2>
+<pre data-lang=""><code>sound_rs.mix(arrays, gains_db=<span class="tok-key">None</span>, normalize: bool = <span class="tok-key">False</span>) -&gt; numpy.ndarray
+sound_rs.overlay(base, overlay, offset: int = <span class="tok-num">0</span>, gain_db: float = <span class="tok-num">0.0</span>) -&gt; numpy.ndarray
+sound_rs.crossfade(a, b, frames: int, curve: str = <span class="tok-str">&quot;equal_power&quot;</span>) -&gt; numpy.ndarray
+sound_rs.reverse(audio) -&gt; numpy.ndarray
+sound_rs.to_mono(audio) -&gt; numpy.ndarray
+sound_rs.to_stereo(audio) -&gt; numpy.ndarray
+sound_rs.pan(audio, position: float) -&gt; numpy.ndarray
+sound_rs.resample(audio, sample_rate: int, target_rate: int) -&gt; numpy.ndarray
+sound_rs.change_speed(audio, speed: float) -&gt; numpy.ndarray
+sound_rs.detect_silence(audio, sample_rate: int, threshold_db: float = -<span class="tok-num">40.0</span>, min_silence: float = <span class="tok-num">0.3</span>) -&gt; list[tuple[int, int]]
+sound_rs.trim_silence(audio, sample_rate: int, threshold_db: float = -<span class="tok-num">40.0</span>, pad_frames: int = <span class="tok-num">0</span>) -&gt; numpy.ndarray
+sound_rs.split_on_silence(audio, sample_rate: int, threshold_db: float = -<span class="tok-num">40.0</span>, min_silence: float = <span class="tok-num">0.3</span>, keep_silence: float = <span class="tok-num">0.1</span>) -&gt; list[numpy.ndarray]</code></pre>
+<p>Frame-first multitrack mixing, channel conversion, resampling and silence utilities.
+<code>mix</code> sums clips (upmixing mono to match stereo/multichannel tracks and zero-padding
+shorter clips) with optional per-track <code>gains_db</code> and peak normalization;
+<code>overlay</code> places a clip at frame <code>offset</code>; <code>crossfade</code> joins
+clips with <code>equal_power</code> or <code>linear</code> overlap. <code>reverse</code>,
+<code>to_mono</code>, <code>to_stereo</code>, <code>pan</code> (constant-power stereo
+<code>-1..1</code>), <code>resample</code> (rubato FFT) and <code>change_speed</code>
+(<code>0.0625..16.0</code>) return new float32 arrays and release the GIL.
+<code>detect_silence</code>, <code>trim_silence</code> and <code>split_on_silence</code>
+locate, trim or split audio around silent spans below <code>threshold_db</code>.</p>
+
+<h2 id="lufs">Loudness, DSP filters, dynamics &amp; synthesis</h2>
+<pre data-lang=""><code>sound_rs.lufs(audio, sample_rate: int) -&gt; float
+sound_rs.normalize_lufs(audio, sample_rate: int, target_lufs: float = -<span class="tok-num">14.0</span>) -&gt; numpy.ndarray
+sound_rs.lowpass(audio, sample_rate: int, cutoff_hz: float, q: float = <span class="tok-num">0.7071</span>) -&gt; numpy.ndarray
+sound_rs.highpass(audio, sample_rate: int, cutoff_hz: float, q: float = <span class="tok-num">0.7071</span>) -&gt; numpy.ndarray
+sound_rs.bandpass(audio, sample_rate: int, center_hz: float, q: float = <span class="tok-num">0.7071</span>) -&gt; numpy.ndarray
+sound_rs.notch(audio, sample_rate: int, center_hz: float, q: float = <span class="tok-num">10.0</span>) -&gt; numpy.ndarray
+sound_rs.eq_band(audio, sample_rate: int, freq_hz: float, gain_db: float, q: float = <span class="tok-num">1.0</span>) -&gt; numpy.ndarray
+sound_rs.low_shelf(audio, sample_rate: int, freq_hz: float, gain_db: float, q: float = <span class="tok-num">0.7071</span>) -&gt; numpy.ndarray
+sound_rs.high_shelf(audio, sample_rate: int, freq_hz: float, gain_db: float, q: float = <span class="tok-num">0.7071</span>) -&gt; numpy.ndarray
+sound_rs.dc_remove(audio, sample_rate: int) -&gt; numpy.ndarray
+sound_rs.compress(audio, sample_rate: int, threshold_db: float = -<span class="tok-num">20.0</span>, ratio: float = <span class="tok-num">4.0</span>, attack_ms: float = <span class="tok-num">10.0</span>, release_ms: float = <span class="tok-num">100.0</span>, makeup_db: float = <span class="tok-num">0.0</span>) -&gt; numpy.ndarray
+sound_rs.limit(audio, sample_rate: int, ceiling_db: float = -<span class="tok-num">1.0</span>, release_ms: float = <span class="tok-num">50.0</span>) -&gt; numpy.ndarray
+sound_rs.delay(audio, sample_rate: int, delay_ms: float = <span class="tok-num">250.0</span>, feedback: float = <span class="tok-num">0.35</span>, mix: float = <span class="tok-num">0.3</span>) -&gt; numpy.ndarray
+sound_rs.sine(frequency: float, duration: float, sample_rate: int = <span class="tok-num">44100</span>, amplitude: float = <span class="tok-num">0.5</span>) -&gt; numpy.ndarray
+sound_rs.noise(duration: float, sample_rate: int = <span class="tok-num">44100</span>, color: str = <span class="tok-str">&quot;white&quot;</span>, amplitude: float = <span class="tok-num">0.1</span>, seed: int | <span class="tok-key">None</span> = <span class="tok-key">None</span>) -&gt; numpy.ndarray
+sound_rs.silence(duration: float, sample_rate: int = <span class="tok-num">44100</span>, channels: int = <span class="tok-num">1</span>) -&gt; numpy.ndarray
+sound_rs.chirp(start_freq: float, end_freq: float, duration: float, sample_rate: int = <span class="tok-num">44100</span>, amplitude: float = <span class="tok-num">0.5</span>, logarithmic: bool = <span class="tok-key">False</span>) -&gt; numpy.ndarray</code></pre>
+<p><code>lufs</code> and <code>normalize_lufs</code> implement ITU-R BS.1770-4 K-weighted
+gated integrated loudness (returning <code>-inf</code> for silence). <code>lowpass</code>,
+<code>highpass</code>, <code>bandpass</code>, <code>notch</code>, <code>eq_band</code>,
+<code>low_shelf</code>, <code>high_shelf</code> and <code>dc_remove</code> use f64 filter
+state per channel. <code>compress</code>, lookahead <code>limit</code> and feedback
+<code>delay</code> process dynamics and time effects in Rust with the GIL released.
+<code>sine</code>, <code>noise</code> (<code>white</code> or <code>pink</code>, deterministic
+with <code>seed</code>), <code>silence</code> and <code>chirp</code> synthesize float32
+signals directly.</p>
+
+<h2 id="spectral">Spectral analysis (STFT, ISTFT, Mel, MFCC)</h2>
+<pre data-lang=""><code>sound_rs.stft(audio, n_fft: int = <span class="tok-num">2048</span>, hop_length=<span class="tok-key">None</span>, window: str = <span class="tok-str">&quot;hann&quot;</span>, center: bool = <span class="tok-key">True</span>) -&gt; numpy.ndarray
+sound_rs.istft(spec, hop_length=<span class="tok-key">None</span>, window: str = <span class="tok-str">&quot;hann&quot;</span>, center: bool = <span class="tok-key">True</span>, length=<span class="tok-key">None</span>) -&gt; numpy.ndarray
+sound_rs.spectrogram(audio, n_fft: int = <span class="tok-num">2048</span>, hop_length=<span class="tok-key">None</span>, power: float = <span class="tok-num">2.0</span>, window: str = <span class="tok-str">&quot;hann&quot;</span>, center: bool = <span class="tok-key">True</span>) -&gt; numpy.ndarray
+sound_rs.mel_spectrogram(audio, sample_rate: int, n_fft: int = <span class="tok-num">2048</span>, hop_length=<span class="tok-key">None</span>, n_mels: int = <span class="tok-num">128</span>, fmin: float = <span class="tok-num">0.0</span>, fmax=<span class="tok-key">None</span>, power: float = <span class="tok-num">2.0</span>, window: str = <span class="tok-str">&quot;hann&quot;</span>, center: bool = <span class="tok-key">True</span>, db: bool = <span class="tok-key">False</span>) -&gt; numpy.ndarray
+sound_rs.mfcc(audio, sample_rate: int, n_mfcc: int = <span class="tok-num">20</span>, n_fft: int = <span class="tok-num">2048</span>, hop_length=<span class="tok-key">None</span>, n_mels: int = <span class="tok-num">128</span>, fmin: float = <span class="tok-num">0.0</span>, fmax=<span class="tok-key">None</span>, window: str = <span class="tok-str">&quot;hann&quot;</span>, center: bool = <span class="tok-key">True</span>) -&gt; numpy.ndarray</code></pre>
+<p>Real-to-complex FFT analysis via <code>realfft</code> with periodic windows
+(<code>hann</code>, <code>hamming</code>, <code>blackman</code>, <code>rect</code>) and
+reflect padding when <code>center=True</code>, matching librosa conventions. <code>stft</code>
+returns <code>complex64</code> of shape <code>(freq_bins, frames)</code> for 1D or
+<code>(channels, freq_bins, frames)</code> for 2D; <code>istft</code> reconstructs float32
+audio with COLA window-squared normalization. <code>spectrogram</code>,
+<code>mel_spectrogram</code> (sparse Slaney-normalized Mel filterbank, optional
+<code>db=True</code>) and <code>mfcc</code> (orthonormal Type-II DCT) release the GIL.</p>
 <h2 id="list-devices">list_devices</h2>
 <pre data-lang=""><code>sound_rs.list_devices() -&gt; list[tuple[int, str, bool]]</code></pre>
 <p>Output devices as <code>(index, name, is_default)</code>. The index is only for display —
@@ -416,10 +491,10 @@ the input and prepares it for the device, then returns while playback continues.
 
 <div class="next"><a href="migration.html">← Migrating from other libraries</a><a href="benchmarks.html">Benchmarks →</a></div>
   </main>
-  <aside class="toc"><h2>On this page</h2><a href="#module">Module</a><a href="#play-audio">play_audio</a><a href="#is-supported-format">is_supported_format</a><a href="#get-audio-info">get_audio_info</a><a href="#probe">probe</a><a href="#load">load</a><a href="#load-many">load_many</a><a href="#play-array">play_array</a><a href="#play-sine-wave">play_sine_wave</a><a href="#cli">cli</a><a href="#write">write</a><a href="#wavwriter">WavWriter</a><a href="#write-bytes">write_bytes</a><a href="#load-bytes">load_bytes</a><a href="#trim">trim</a><a href="#join">join</a><a href="#gain">gain</a><a href="#fade">fade</a><a href="#normalize">normalize</a><a href="#peak">peak</a><a href="#rms">rms</a><a href="#list-devices">list_devices</a><a href="#recorder">Recorder</a><a href="#list-input-devices">list_input_devices</a><a href="#decoder">Decoder</a><a href="#player">Player</a><a href="#exceptions">Exceptions</a></aside>
+  <aside class="toc"><h2>On this page</h2><a href="#module">Module</a><a href="#play-audio">play_audio</a><a href="#is-supported-format">is_supported_format</a><a href="#get-audio-info">get_audio_info</a><a href="#probe">probe</a><a href="#load">load</a><a href="#load-many">load_many</a><a href="#play-array">play_array</a><a href="#play-sine-wave">play_sine_wave</a><a href="#cli">cli</a><a href="#write">write</a><a href="#wavwriter">WavWriter</a><a href="#write-bytes">write_bytes</a><a href="#load-bytes">load_bytes</a><a href="#trim">trim</a><a href="#join">join</a><a href="#gain">gain</a><a href="#fade">fade</a><a href="#normalize">normalize</a><a href="#peak">peak</a><a href="#rms">rms</a><a href="#mixing-and-silence">Mixing, channel tools &amp; silence</a><a href="#lufs">Loudness, DSP filters, dynamics &amp; synthesis</a><a href="#spectral">Spectral analysis (STFT, ISTFT, Mel, MFCC)</a><a href="#list-devices">list_devices</a><a href="#recorder">Recorder</a><a href="#list-input-devices">list_input_devices</a><a href="#decoder">Decoder</a><a href="#player">Player</a><a href="#exceptions">Exceptions</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.9.7 — MIT</span>
+  <span>sound_rs v0.10.0 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

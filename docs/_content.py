@@ -917,16 +917,20 @@ sound_rs.write(file_path: str | os.PathLike[str], audio, sample_rate: int,
 clipped. Subtypes: <code>pcm16</code>, <code>pcm24</code>, <code>float32</code>. Samples must
 be finite and the rate positive. See <a href="writing.html">Writing WAV files</a> for memory
 and RIFF limits.</p>
-<p>Only <code>.wav</code> is accepted so far; any other extension raises
-<code>SoundRsError</code> with <code>code="usage"</code>. Returns nothing.</p>
-<p>The sample rate and channel count must be positive and fit the WAV header. NaN and
-infinity, incomplete frames, and files too large for classic RIFF are rejected with
+<p>Writes <code>.wav</code>, <code>.flac</code> or <code>.aiff</code>/<code>.aif</code>/<code>.aifc</code>
+(chosen by file extension; pure Rust, no ffmpeg or libsndfile). Subtypes: <code>pcm16</code>,
+<code>pcm24</code>, <code>float32</code> (FLAC is integer lossless: <code>pcm16</code>/<code>pcm24</code>).
+Any other extension raises <code>SoundRsError</code> with <code>code="usage"</code>. Returns nothing.</p>
+<p>The sample rate and channel count must be positive and fit the container header. NaN and
+infinity, incomplete frames, and files too large for the container are rejected with
 <code>code="usage"</code> before opening the destination. A file-write failure has
 <code>code="io"</code>. Encoding and disk I/O release the GIL after copying the array.
 Read-only and strided float32 arrays are accepted; float64 remains a <code>TypeError</code>.</p>
 """ + code("""
 audio, rate = sound_rs.load("take.flac")
 sound_rs.write("take.wav", audio, rate, subtype="pcm24")
+sound_rs.write("archive.flac", audio, rate, subtype="pcm24")
+sound_rs.write("master.aiff", audio, rate, subtype="float32")
 """) + """
 <h2 id="wavwriter">WavWriter</h2>
 """ + code("""
@@ -965,15 +969,20 @@ with sound_rs.WavWriter("long.wav", 48000, 2, "pcm24") as writer:
 """) + """
 <h2 id="write-bytes">write_bytes</h2>
 """ + code("""
-sound_rs.write_bytes(audio, sample_rate: int, subtype: str = "pcm16") -> bytes
+sound_rs.write_bytes(
+    audio,
+    sample_rate: int,
+    subtype: str = "pcm16",
+    format: str = "wav",
+) -> bytes
 """) + """
 <p>Encodes the same <code>(frames,)</code> or <code>(frames, channels)</code> float32 input as
-<a href="#write">write</a> and returns the complete WAV file as <code>bytes</code>. Nothing is
-written to disk. Validation and error codes match <code>write</code>; encoding releases the
-GIL. Useful for HTTP responses, object storage and tests.</p>
+<a href="#write">write</a> and returns the complete file as <code>bytes</code> in
+<code>wav</code>, <code>flac</code> or <code>aiff</code> format. Nothing is written to disk.
+Validation and error codes match <code>write</code>; encoding releases the GIL.</p>
 """ + code("""
-raw = sound_rs.write_bytes(audio, rate, subtype="pcm24")
-open("take.wav", "wb").write(raw)
+raw_wav = sound_rs.write_bytes(audio, rate, subtype="pcm24")
+raw_flac = sound_rs.write_bytes(audio, rate, subtype="pcm16", format="flac")
 """) + """
 <h2 id="load-bytes">load_bytes</h2>
 """ + code("""
@@ -1097,10 +1106,82 @@ sound_rs.rms(audio) -> float
 <code>sqrt(mean(sample²))</code>, accumulated in f64 for stability and returned as a Python
 float with f64 precision (not rounded back through float32). Empty audio and silence return
 <code>0.0</code>. Non-finite input raises <code>SoundRsError(code="usage")</code>. RMS is an
-aggregate across channels, not a loudness standard (LUFS) and not a per-channel array.</p>
+aggregate across channels; for broadcast loudness use <a href="#lufs">lufs</a>.</p>
 """ + code("""
 print(sound_rs.rms(audio))
 """) + """
+<h2 id="mixing-and-silence">Mixing, channel tools &amp; silence</h2>
+""" + code("""
+sound_rs.mix(arrays, gains_db=None, normalize: bool = False) -> numpy.ndarray
+sound_rs.overlay(base, overlay, offset: int = 0, gain_db: float = 0.0) -> numpy.ndarray
+sound_rs.crossfade(a, b, frames: int, curve: str = "equal_power") -> numpy.ndarray
+sound_rs.reverse(audio) -> numpy.ndarray
+sound_rs.to_mono(audio) -> numpy.ndarray
+sound_rs.to_stereo(audio) -> numpy.ndarray
+sound_rs.pan(audio, position: float) -> numpy.ndarray
+sound_rs.resample(audio, sample_rate: int, target_rate: int) -> numpy.ndarray
+sound_rs.change_speed(audio, speed: float) -> numpy.ndarray
+sound_rs.detect_silence(audio, sample_rate: int, threshold_db: float = -40.0, min_silence: float = 0.3) -> list[tuple[int, int]]
+sound_rs.trim_silence(audio, sample_rate: int, threshold_db: float = -40.0, pad_frames: int = 0) -> numpy.ndarray
+sound_rs.split_on_silence(audio, sample_rate: int, threshold_db: float = -40.0, min_silence: float = 0.3, keep_silence: float = 0.1) -> list[numpy.ndarray]
+""") + """
+<p>Frame-first multitrack mixing, channel conversion, resampling and silence utilities.
+<code>mix</code> sums clips (upmixing mono to match stereo/multichannel tracks and zero-padding
+shorter clips) with optional per-track <code>gains_db</code> and peak normalization;
+<code>overlay</code> places a clip at frame <code>offset</code>; <code>crossfade</code> joins
+clips with <code>equal_power</code> or <code>linear</code> overlap. <code>reverse</code>,
+<code>to_mono</code>, <code>to_stereo</code>, <code>pan</code> (constant-power stereo
+<code>-1..1</code>), <code>resample</code> (rubato FFT) and <code>change_speed</code>
+(<code>0.0625..16.0</code>) return new float32 arrays and release the GIL.
+<code>detect_silence</code>, <code>trim_silence</code> and <code>split_on_silence</code>
+locate, trim or split audio around silent spans below <code>threshold_db</code>.</p>
+
+<h2 id="lufs">Loudness, DSP filters, dynamics &amp; synthesis</h2>
+""" + code("""
+sound_rs.lufs(audio, sample_rate: int) -> float
+sound_rs.normalize_lufs(audio, sample_rate: int, target_lufs: float = -14.0) -> numpy.ndarray
+sound_rs.lowpass(audio, sample_rate: int, cutoff_hz: float, q: float = 0.7071) -> numpy.ndarray
+sound_rs.highpass(audio, sample_rate: int, cutoff_hz: float, q: float = 0.7071) -> numpy.ndarray
+sound_rs.bandpass(audio, sample_rate: int, center_hz: float, q: float = 0.7071) -> numpy.ndarray
+sound_rs.notch(audio, sample_rate: int, center_hz: float, q: float = 10.0) -> numpy.ndarray
+sound_rs.eq_band(audio, sample_rate: int, freq_hz: float, gain_db: float, q: float = 1.0) -> numpy.ndarray
+sound_rs.low_shelf(audio, sample_rate: int, freq_hz: float, gain_db: float, q: float = 0.7071) -> numpy.ndarray
+sound_rs.high_shelf(audio, sample_rate: int, freq_hz: float, gain_db: float, q: float = 0.7071) -> numpy.ndarray
+sound_rs.dc_remove(audio, sample_rate: int) -> numpy.ndarray
+sound_rs.compress(audio, sample_rate: int, threshold_db: float = -20.0, ratio: float = 4.0, attack_ms: float = 10.0, release_ms: float = 100.0, makeup_db: float = 0.0) -> numpy.ndarray
+sound_rs.limit(audio, sample_rate: int, ceiling_db: float = -1.0, release_ms: float = 50.0) -> numpy.ndarray
+sound_rs.delay(audio, sample_rate: int, delay_ms: float = 250.0, feedback: float = 0.35, mix: float = 0.3) -> numpy.ndarray
+sound_rs.sine(frequency: float, duration: float, sample_rate: int = 44100, amplitude: float = 0.5) -> numpy.ndarray
+sound_rs.noise(duration: float, sample_rate: int = 44100, color: str = "white", amplitude: float = 0.1, seed: int | None = None) -> numpy.ndarray
+sound_rs.silence(duration: float, sample_rate: int = 44100, channels: int = 1) -> numpy.ndarray
+sound_rs.chirp(start_freq: float, end_freq: float, duration: float, sample_rate: int = 44100, amplitude: float = 0.5, logarithmic: bool = False) -> numpy.ndarray
+""") + """
+<p><code>lufs</code> and <code>normalize_lufs</code> implement ITU-R BS.1770-4 K-weighted
+gated integrated loudness (returning <code>-inf</code> for silence). <code>lowpass</code>,
+<code>highpass</code>, <code>bandpass</code>, <code>notch</code>, <code>eq_band</code>,
+<code>low_shelf</code>, <code>high_shelf</code> and <code>dc_remove</code> use f64 filter
+state per channel. <code>compress</code>, lookahead <code>limit</code> and feedback
+<code>delay</code> process dynamics and time effects in Rust with the GIL released.
+<code>sine</code>, <code>noise</code> (<code>white</code> or <code>pink</code>, deterministic
+with <code>seed</code>), <code>silence</code> and <code>chirp</code> synthesize float32
+signals directly.</p>
+
+<h2 id="spectral">Spectral analysis (STFT, ISTFT, Mel, MFCC)</h2>
+""" + code("""
+sound_rs.stft(audio, n_fft: int = 2048, hop_length=None, window: str = "hann", center: bool = True) -> numpy.ndarray
+sound_rs.istft(spec, hop_length=None, window: str = "hann", center: bool = True, length=None) -> numpy.ndarray
+sound_rs.spectrogram(audio, n_fft: int = 2048, hop_length=None, power: float = 2.0, window: str = "hann", center: bool = True) -> numpy.ndarray
+sound_rs.mel_spectrogram(audio, sample_rate: int, n_fft: int = 2048, hop_length=None, n_mels: int = 128, fmin: float = 0.0, fmax=None, power: float = 2.0, window: str = "hann", center: bool = True, db: bool = False) -> numpy.ndarray
+sound_rs.mfcc(audio, sample_rate: int, n_mfcc: int = 20, n_fft: int = 2048, hop_length=None, n_mels: int = 128, fmin: float = 0.0, fmax=None, window: str = "hann", center: bool = True) -> numpy.ndarray
+""") + """
+<p>Real-to-complex FFT analysis via <code>realfft</code> with periodic windows
+(<code>hann</code>, <code>hamming</code>, <code>blackman</code>, <code>rect</code>) and
+reflect padding when <code>center=True</code>, matching librosa conventions. <code>stft</code>
+returns <code>complex64</code> of shape <code>(freq_bins, frames)</code> for 1D or
+<code>(channels, freq_bins, frames)</code> for 2D; <code>istft</code> reconstructs float32
+audio with COLA window-squared normalization. <code>spectrogram</code>,
+<code>mel_spectrogram</code> (sparse Slaney-normalized Mel filterbank, optional
+<code>db=True</code>) and <code>mfcc</code> (orthonormal Type-II DCT) release the GIL.</p>
 <h2 id="list-devices">list_devices</h2>
 """ + code("""
 sound_rs.list_devices() -> list[tuple[int, str, bool]]
@@ -1484,6 +1565,34 @@ page(
     """
 <p class="kicker">12 · Reference</p>
 <h1>Changelog</h1>
+<h2 id="v0100">0.10.0</h2>
+<p class="kicker">Pure-Rust FLAC/AIFF encoding, multitrack mixing, BS.1770 LUFS, DSP effects, synthesis &amp; spectral analysis</p>
+<ul>
+  <li><strong>Multi-format lossless writing (zero new deps):</strong> <code>write()</code> and
+      <code>write_bytes(..., format=)</code> now encode pure-Rust RFC 9639 <strong>FLAC</strong>
+      (16/24-bit, 1–8 ch, fixed predictors 0..4, mid-side stereo, Rice/Rice2, CRC-8/16) and
+      <strong>AIFF / AIFF-C</strong> (PCM16, PCM24, float32) alongside WAV.</li>
+  <li><strong>Mixing, channel tools &amp; silence:</strong> added <code>mix</code>,
+      <code>overlay</code>, <code>crossfade</code>, <code>reverse</code>, <code>to_mono</code>,
+      <code>to_stereo</code>, <code>pan</code>, <code>resample</code>, <code>change_speed</code>,
+      <code>detect_silence</code>, <code>trim_silence</code> and <code>split_on_silence</code>.</li>
+  <li><strong>Broadcast loudness, DSP filters, dynamics &amp; synthesis:</strong> added ITU-R
+      BS.1770-4 <code>lufs</code> &amp; <code>normalize_lufs</code>, RBJ biquad filters
+      (<code>lowpass</code>, <code>highpass</code>, <code>bandpass</code>, <code>notch</code>,
+      <code>eq_band</code>, <code>low_shelf</code>, <code>high_shelf</code>,
+      <code>dc_remove</code>), <code>compress</code>, lookahead <code>limit</code>,
+      <code>delay</code>, and pure-Rust generators (<code>sine</code>, <code>noise</code>,
+      <code>silence</code>, <code>chirp</code>).</li>
+  <li><strong>High-speed spectral analysis:</strong> added <code>stft</code>
+      (<code>complex64</code>), <code>istft</code>, <code>spectrogram</code>, Slaney
+      <code>mel_spectrogram</code> and Type-II DCT <code>mfcc</code> using the existing
+      <code>realfft</code> dependency (zero new crates in <code>Cargo.lock</code>).</li>
+  <li><strong>CLI &amp; MCP:</strong> <code>soundrs convert</code>, <code>soundrs edit</code>
+      (plus <code>--normalize-lufs</code>) and MCP tools now write <code>.wav</code>,
+      <code>.flac</code> and <code>.aiff</code>; <code>soundrs levels</code> / MCP
+      <code>audio_levels</code> report <code>lufs</code>; added <code>soundrs mix</code> and
+      MCP <code>mix_audio</code>.</li>
+</ul>
 <h2 id="v097">0.9.7</h2>
 <p class="kicker">Reliability, security and performance pass</p>
 <ul>
@@ -1863,8 +1972,9 @@ Usage
   soundrs play <file> [--device <name>] [--volume <0-4>]
   soundrs info <file> [--json]
   soundrs levels <file> [--json]
-  soundrs convert <input> <output.wav> [--subtype pcm16|pcm24|float32] [--sample-rate <hz>] [--mono]
-  soundrs edit <input> <output.wav> [edit options]
+  soundrs convert <input> <output> [--subtype pcm16|pcm24|float32] [--sample-rate <hz>] [--mono]
+  soundrs edit <input> <output> [edit options]
+  soundrs mix <output> <input1> <input2> [more inputs...] [--normalize] [--subtype pcm16|pcm24|float32] [--json]
   soundrs devices
   soundrs docs
   soundrs mcp
@@ -1878,23 +1988,29 @@ Commands
   info     Sample rate, channels and duration.
            Reads the header when complete; decodes only when duration/format info is missing.
            --json            one line of JSON instead of the human output
-  levels   Measure peak, RMS and decibel levels in a streaming pass.
+  levels   Measure peak, RMS, decibel and ITU-R BS.1770 LUFS levels.
            --json            one line of JSON instead of the human output
-  convert  Decode any supported file and write it as WAV.
-           --subtype pcm16|pcm24|float32   sample format, default pcm16
+  convert  Decode any supported file and write WAV, FLAC or AIFF (by extension).
+           --subtype pcm16|pcm24|float32   sample format, default pcm16 (FLAC: pcm16/pcm24)
            --sample-rate <hz>              resample to this rate
            --mono                          downmix to mono
-  edit     Trim, gain, fade and normalize, then write WAV.
+  edit     Trim, gain, fade and normalize, then write WAV, FLAC or AIFF.
            --start <s> --end <s>            trim window in seconds (end defaults to file end)
            --gain <db>                      amplitude gain in dB (10 ** (db / 20))
            --fade-in <s> --fade-out <s>     linear fades in seconds
            --normalize <peak>               scale absolute peak to this linear amplitude
-           --subtype pcm16|pcm24|float32    sample format, default pcm16
+           --normalize-lufs <lufs>          scale to integrated loudness in LUFS (-100..0)
+           --subtype pcm16|pcm24|float32    sample format, default pcm16 (FLAC: pcm16/pcm24)
            --json                           print one JSON summary line
-           Order: trim, gain, fade, normalize.
+           Order: trim, gain, fade, normalize, normalize-lufs.
+  mix      Mix two or more files and write WAV, FLAC or AIFF (by extension).
+           Resamples mismatched rates to the first input's sample rate.
+           --normalize                      scale the mixed peak to 1.0
+           --subtype pcm16|pcm24|float32    sample format, default pcm16 (FLAC: pcm16/pcm24)
+           --json                           print one JSON summary line
   devices  Output devices, one per line.
   docs     Print the documentation link.
-  mcp      Run the Model Context Protocol stdio server (audio_info, audio_levels, convert, edit_audio).
+  mcp      Run the Model Context Protocol stdio server (audio_info, audio_levels, convert, edit_audio, mix_audio).
 
 Links
   Documentation  https://neksand.github.io/sound_rs/
@@ -1905,11 +2021,12 @@ Links
   <tr><th>Command</th><th>What it does</th></tr>
   <tr><td class="num">soundrs play FILE</td><td>Plays a file and waits. <code>--device</code> picks an output device, <code>--volume</code> takes 0…4.</td></tr>
   <tr><td class="num">soundrs info FILE [--json]</td><td>Sample rate, channel count and duration; reads the header when complete and decodes only when duration or format information is missing. <code>--json</code> prints one machine-readable line with frames, codec and bit depth.</td></tr>
-  <tr><td class="num">soundrs levels FILE [--json]</td><td>Measures peak, RMS and dBFS levels in a bounded-memory streaming pass.</td></tr>
-  <tr><td class="num">soundrs convert IN OUT.wav</td><td>Streams any supported input to PCM16, PCM24 or float32 WAV in bounded memory via <code>--subtype</code>, with optional <code>--sample-rate</code> and <code>--mono</code>.</td></tr>
-  <tr><td class="num">soundrs edit IN OUT.wav [options]</td><td>Decodes any supported input, applies trim (<code>--start</code>/<code>--end</code> seconds), gain in dB (<code>--gain</code>), linear fades in seconds (<code>--fade-in</code>/<code>--fade-out</code>) and/or normalize (<code>--normalize PEAK</code>) in that fixed order, then writes WAV. <code>--json</code> prints one JSON summary with frames, duration, peak, RMS and bytes.</td></tr>
+  <tr><td class="num">soundrs levels FILE [--json]</td><td>Measures peak, RMS, dBFS and ITU-R BS.1770 LUFS loudness.</td></tr>
+  <tr><td class="num">soundrs convert IN OUT</td><td>Converts any supported input to WAV (streaming), FLAC or AIFF via <code>--subtype</code>, with optional <code>--sample-rate</code> and <code>--mono</code>.</td></tr>
+  <tr><td class="num">soundrs edit IN OUT [options]</td><td>Decodes any supported input, applies trim, gain, fades, peak normalize and/or <code>--normalize-lufs</code>, then writes WAV, FLAC or AIFF. <code>--json</code> prints a summary.</td></tr>
+  <tr><td class="num">soundrs mix OUT IN1 IN2 ...</td><td>Mixes two or more audio files (resampling mismatched rates) and writes WAV, FLAC or AIFF.</td></tr>
   <tr><td class="num">soundrs devices</td><td>Output devices, the default marked with <code>*</code>.</td></tr>
-  <tr><td class="num">soundrs mcp</td><td>Starts the MCP stdio server with <code>audio_info</code>, <code>audio_levels</code>, <code>convert</code> and <code>edit_audio</code> tools.</td></tr>
+  <tr><td class="num">soundrs mcp</td><td>Starts the MCP stdio server with <code>audio_info</code>, <code>audio_levels</code>, <code>convert</code>, <code>edit_audio</code> and <code>mix_audio</code> tools.</td></tr>
   <tr><td class="num">soundrs docs</td><td>Prints the documentation URL, for scripts and <code>open $(soundrs docs)</code>.</td></tr>
   <tr><td class="num">soundrs --version</td><td>Version on one line, safe to parse.</td></tr>
 </table>
@@ -1955,9 +2072,10 @@ $ soundrs info podcast.m4a --json
 an audio device. Tools:</p>
 <ul>
   <li><code>audio_info(path)</code> — sample rate, channels, duration, frames, codec and bit depth as JSON text.</li>
-  <li><code>audio_levels(path)</code> — peak, RMS, dBFS levels, frames and duration measured in a bounded-memory streaming pass.</li>
-  <li><code>convert(input, output, subtype=, sample_rate=, mono=)</code> — stream any supported file to WAV with optional resampling and mono downmix.</li>
-  <li><code>edit_audio(input, output, subtype=, start_seconds=, end_seconds=, gain_db=, fade_in_seconds=, fade_out_seconds=, normalize_peak=)</code> — decode, apply trim → gain → fade → normalize in seconds/dB/linear peak, write WAV and return a JSON summary with frames, duration, peak, RMS and bytes.</li>
+  <li><code>audio_levels(path)</code> — peak, RMS, dBFS, ITU-R BS.1770 LUFS, frames and duration.</li>
+  <li><code>convert(input, output, subtype=, sample_rate=, mono=)</code> — convert any supported file to WAV (streaming), FLAC or AIFF with optional resampling and mono downmix.</li>
+  <li><code>edit_audio(input, output, subtype=, start_seconds=, end_seconds=, gain_db=, fade_in_seconds=, fade_out_seconds=, normalize_peak=, normalize_lufs=)</code> — decode, apply trim → gain → fade → normalize → LUFS normalize, write WAV/FLAC/AIFF and return a JSON summary.</li>
+  <li><code>mix_audio(inputs, output, gains_db=, normalize=, subtype=)</code> — mix two or more audio files and write WAV, FLAC or AIFF.</li>
 </ul>
 """ + code("""
 {

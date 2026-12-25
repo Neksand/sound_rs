@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.0
+
+- **Multi-format lossless writing (zero new deps):** `write()` and `write_bytes(..., format=)` now encode pure-Rust RFC 9639 **FLAC** (16/24-bit, 1–8 ch, fixed predictors 0..4, mid-side stereo, Rice/Rice2, CRC-8/16) and **AIFF / AIFF-C** (PCM16, PCM24, float32) alongside WAV.
+
+- **Mixing, channel tools & silence:** added `mix`, `overlay`, `crossfade`, `reverse`, `to_mono`, `to_stereo`, `pan`, `resample`, `change_speed`, `detect_silence`, `trim_silence` and `split_on_silence`.
+
+- **Broadcast loudness, DSP filters, dynamics & synthesis:** added ITU-R BS.1770-4 `lufs` & `normalize_lufs`, RBJ biquad filters (`lowpass`, `highpass`, `bandpass`, `notch`, `eq_band`, `low_shelf`, `high_shelf`, `dc_remove`), `compress`, lookahead `limit`, `delay`, and pure-Rust generators (`sine`, `noise`, `silence`, `chirp`).
+
+- **High-speed spectral analysis:** added `stft` (`complex64`), `istft`, `spectrogram`, Slaney `mel_spectrogram` and Type-II DCT `mfcc` using the existing `realfft` dependency (zero new crates in `Cargo.lock`).
+
+- **CLI & MCP:** `soundrs convert`, `soundrs edit` (plus `--normalize-lufs`) and MCP tools now write `.wav`, `.flac` and `.aiff`; `soundrs levels` / MCP `audio_levels` report `lufs`; added `soundrs mix` and MCP `mix_audio`.
+
 ## 0.9.7
 
 - **Decoder hardening & speed:** filter packets by selected audio `track_id` (fixes containers with video/cover/extra tracks), reject mid-stream rate/channel changes and invalid zero-rate/zero-channel headers in `probe()`/`get_audio_info()`, enforce an explicit decoded sample cap with `try_reserve`, preallocate directly from source-size bounds, decode directly into the output buffer via `copy_to_slice_interleaved` (eliminating intermediate packet copies), skip redundant MP4 priming opens on non-MP4 formats, and reuse scratch buffers in `Resampler` with SIMD stereo/mono fast paths in `convert_channels`.

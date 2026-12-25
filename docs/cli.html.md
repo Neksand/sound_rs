@@ -14,8 +14,9 @@ Usage
   soundrs play <file> [--device <name>] [--volume <0-4>]
   soundrs info <file> [--json]
   soundrs levels <file> [--json]
-  soundrs convert <input> <output.wav> [--subtype pcm16|pcm24|float32] [--sample-rate <hz>] [--mono]
-  soundrs edit <input> <output.wav> [edit options]
+  soundrs convert <input> <output> [--subtype pcm16|pcm24|float32] [--sample-rate <hz>] [--mono]
+  soundrs edit <input> <output> [edit options]
+  soundrs mix <output> <input1> <input2> [more inputs...] [--normalize] [--subtype pcm16|pcm24|float32] [--json]
   soundrs devices
   soundrs docs
   soundrs mcp
@@ -29,23 +30,29 @@ Commands
   info     Sample rate, channels and duration.
            Reads the header when complete; decodes only when duration/format info is missing.
            --json            one line of JSON instead of the human output
-  levels   Measure peak, RMS and decibel levels in a streaming pass.
+  levels   Measure peak, RMS, decibel and ITU-R BS.1770 LUFS levels.
            --json            one line of JSON instead of the human output
-  convert  Decode any supported file and write it as WAV.
-           --subtype pcm16|pcm24|float32   sample format, default pcm16
+  convert  Decode any supported file and write WAV, FLAC or AIFF (by extension).
+           --subtype pcm16|pcm24|float32   sample format, default pcm16 (FLAC: pcm16/pcm24)
            --sample-rate <hz>              resample to this rate
            --mono                          downmix to mono
-  edit     Trim, gain, fade and normalize, then write WAV.
+  edit     Trim, gain, fade and normalize, then write WAV, FLAC or AIFF.
            --start <s> --end <s>            trim window in seconds (end defaults to file end)
            --gain <db>                      amplitude gain in dB (10 ** (db / 20))
            --fade-in <s> --fade-out <s>     linear fades in seconds
            --normalize <peak>               scale absolute peak to this linear amplitude
-           --subtype pcm16|pcm24|float32    sample format, default pcm16
+           --normalize-lufs <lufs>          scale to integrated loudness in LUFS (-100..0)
+           --subtype pcm16|pcm24|float32    sample format, default pcm16 (FLAC: pcm16/pcm24)
            --json                           print one JSON summary line
-           Order: trim, gain, fade, normalize.
+           Order: trim, gain, fade, normalize, normalize-lufs.
+  mix      Mix two or more files and write WAV, FLAC or AIFF (by extension).
+           Resamples mismatched rates to the first input's sample rate.
+           --normalize                      scale the mixed peak to 1.0
+           --subtype pcm16|pcm24|float32    sample format, default pcm16 (FLAC: pcm16/pcm24)
+           --json                           print one JSON summary line
   devices  Output devices, one per line.
   docs     Print the documentation link.
-  mcp      Run the Model Context Protocol stdio server (audio_info, audio_levels, convert, edit_audio).
+  mcp      Run the Model Context Protocol stdio server (audio_info, audio_levels, convert, edit_audio, mix_audio).
 
 Links
   Documentation  https://neksand.github.io/sound_rs/
@@ -58,11 +65,12 @@ Links
 |---|---|
 | soundrs play FILE | Plays a file and waits.  --device  picks an output device,  --volume  takes 0…4. |
 | soundrs info FILE [--json] | Sample rate, channel count and duration; reads the header when complete and decodes only when duration or format information is missing.  --json  prints one machine-readable line with frames, codec and bit depth. |
-| soundrs levels FILE [--json] | Measures peak, RMS and dBFS levels in a bounded-memory streaming pass. |
-| soundrs convert IN OUT.wav | Streams any supported input to PCM16, PCM24 or float32 WAV in bounded memory via  --subtype , with optional  --sample-rate  and  --mono . |
-| soundrs edit IN OUT.wav [options] | Decodes any supported input, applies trim ( --start / --end  seconds), gain in dB ( --gain ), linear fades in seconds ( --fade-in / --fade-out ) and/or normalize ( --normalize PEAK ) in that fixed order, then writes WAV.  --json  prints one JSON summary with frames, duration, peak, RMS and bytes. |
+| soundrs levels FILE [--json] | Measures peak, RMS, dBFS and ITU-R BS.1770 LUFS loudness. |
+| soundrs convert IN OUT | Converts any supported input to WAV (streaming), FLAC or AIFF via  --subtype , with optional  --sample-rate  and  --mono . |
+| soundrs edit IN OUT [options] | Decodes any supported input, applies trim, gain, fades, peak normalize and/or  --normalize-lufs , then writes WAV, FLAC or AIFF.  --json  prints a summary. |
+| soundrs mix OUT IN1 IN2 ... | Mixes two or more audio files (resampling mismatched rates) and writes WAV, FLAC or AIFF. |
 | soundrs devices | Output devices, the default marked with  * . |
-| soundrs mcp | Starts the MCP stdio server with  audio_info ,  audio_levels ,  convert  and  edit_audio  tools. |
+| soundrs mcp | Starts the MCP stdio server with  audio_info ,  audio_levels ,  convert ,  edit_audio  and  mix_audio  tools. |
 | soundrs docs | Prints the documentation URL, for scripts and  open $(soundrs docs) . |
 | soundrs --version | Version on one line, safe to parse. |
 
@@ -107,11 +115,13 @@ $ soundrs info podcast.m4a --json
 
 - `audio_info(path)` — sample rate, channels, duration, frames, codec and bit depth as JSON text.
 
-- `audio_levels(path)` — peak, RMS, dBFS levels, frames and duration measured in a bounded-memory streaming pass.
+- `audio_levels(path)` — peak, RMS, dBFS, ITU-R BS.1770 LUFS, frames and duration.
 
-- `convert(input, output, subtype=, sample_rate=, mono=)` — stream any supported file to WAV with optional resampling and mono downmix.
+- `convert(input, output, subtype=, sample_rate=, mono=)` — convert any supported file to WAV (streaming), FLAC or AIFF with optional resampling and mono downmix.
 
-- `edit_audio(input, output, subtype=, start_seconds=, end_seconds=, gain_db=, fade_in_seconds=, fade_out_seconds=, normalize_peak=)` — decode, apply trim → gain → fade → normalize in seconds/dB/linear peak, write WAV and return a JSON summary with frames, duration, peak, RMS and bytes.
+- `edit_audio(input, output, subtype=, start_seconds=, end_seconds=, gain_db=, fade_in_seconds=, fade_out_seconds=, normalize_peak=, normalize_lufs=)` — decode, apply trim → gain → fade → normalize → LUFS normalize, write WAV/FLAC/AIFF and return a JSON summary.
+
+- `mix_audio(inputs, output, gains_db=, normalize=, subtype=)` — mix two or more audio files and write WAV, FLAC or AIFF.
 
 ```json
 {

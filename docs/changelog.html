@@ -32,7 +32,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <a class="brand" href="index.html">sound<span>_rs</span></a>
-  <span class="ver">v0.9.7</span>
+  <span class="ver">v0.10.0</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -45,6 +45,34 @@
 
 <p class="kicker">12 · Reference</p>
 <h1>Changelog</h1>
+<h2 id="v0100">0.10.0</h2>
+<p class="kicker">Pure-Rust FLAC/AIFF encoding, multitrack mixing, BS.1770 LUFS, DSP effects, synthesis &amp; spectral analysis</p>
+<ul>
+  <li><strong>Multi-format lossless writing (zero new deps):</strong> <code>write()</code> and
+      <code>write_bytes(..., format=)</code> now encode pure-Rust RFC 9639 <strong>FLAC</strong>
+      (16/24-bit, 1–8 ch, fixed predictors 0..4, mid-side stereo, Rice/Rice2, CRC-8/16) and
+      <strong>AIFF / AIFF-C</strong> (PCM16, PCM24, float32) alongside WAV.</li>
+  <li><strong>Mixing, channel tools &amp; silence:</strong> added <code>mix</code>,
+      <code>overlay</code>, <code>crossfade</code>, <code>reverse</code>, <code>to_mono</code>,
+      <code>to_stereo</code>, <code>pan</code>, <code>resample</code>, <code>change_speed</code>,
+      <code>detect_silence</code>, <code>trim_silence</code> and <code>split_on_silence</code>.</li>
+  <li><strong>Broadcast loudness, DSP filters, dynamics &amp; synthesis:</strong> added ITU-R
+      BS.1770-4 <code>lufs</code> &amp; <code>normalize_lufs</code>, RBJ biquad filters
+      (<code>lowpass</code>, <code>highpass</code>, <code>bandpass</code>, <code>notch</code>,
+      <code>eq_band</code>, <code>low_shelf</code>, <code>high_shelf</code>,
+      <code>dc_remove</code>), <code>compress</code>, lookahead <code>limit</code>,
+      <code>delay</code>, and pure-Rust generators (<code>sine</code>, <code>noise</code>,
+      <code>silence</code>, <code>chirp</code>).</li>
+  <li><strong>High-speed spectral analysis:</strong> added <code>stft</code>
+      (<code>complex64</code>), <code>istft</code>, <code>spectrogram</code>, Slaney
+      <code>mel_spectrogram</code> and Type-II DCT <code>mfcc</code> using the existing
+      <code>realfft</code> dependency (zero new crates in <code>Cargo.lock</code>).</li>
+  <li><strong>CLI &amp; MCP:</strong> <code>soundrs convert</code>, <code>soundrs edit</code>
+      (plus <code>--normalize-lufs</code>) and MCP tools now write <code>.wav</code>,
+      <code>.flac</code> and <code>.aiff</code>; <code>soundrs levels</code> / MCP
+      <code>audio_levels</code> report <code>lufs</code>; added <code>soundrs mix</code> and
+      MCP <code>mix_audio</code>.</li>
+</ul>
 <h2 id="v097">0.9.7</h2>
 <p class="kicker">Reliability, security and performance pass</p>
 <ul>
@@ -383,10 +411,10 @@
 
 <div class="next"><a href="faq.html">← Troubleshooting</a></div>
   </main>
-  <aside class="toc"><h2>On this page</h2><a href="#v097">0.9.7</a><a href="#v096">0.9.6</a><a href="#v095">0.9.5</a><a href="#v094">0.9.4</a><a href="#v093">0.9.3</a><a href="#v092">0.9.2</a><a href="#v091">0.9.1</a><a href="#v090">0.9.0</a><a href="#v082">0.8.2</a><a href="#v081">0.8.1</a><a href="#v080">0.8.0</a><a href="#v070">0.7.0</a><a href="#v060">0.6.0</a><a href="#v051">0.5.1</a><a href="#v050">0.5.0</a><a href="#v042">0.4.2</a><a href="#v041">0.4.1</a><a href="#v040">0.4.0</a><a href="#v032">0.3.2</a><a href="#v031">0.3.1</a><a href="#v030">0.3.0</a><a href="#v022">0.2.2</a><a href="#v021">0.2.1</a><a href="#v020">0.2.0</a><a href="#v018">0.1.8</a><a href="#v017">0.1.7</a></aside>
+  <aside class="toc"><h2>On this page</h2><a href="#v0100">0.10.0</a><a href="#v097">0.9.7</a><a href="#v096">0.9.6</a><a href="#v095">0.9.5</a><a href="#v094">0.9.4</a><a href="#v093">0.9.3</a><a href="#v092">0.9.2</a><a href="#v091">0.9.1</a><a href="#v090">0.9.0</a><a href="#v082">0.8.2</a><a href="#v081">0.8.1</a><a href="#v080">0.8.0</a><a href="#v070">0.7.0</a><a href="#v060">0.6.0</a><a href="#v051">0.5.1</a><a href="#v050">0.5.0</a><a href="#v042">0.4.2</a><a href="#v041">0.4.1</a><a href="#v040">0.4.0</a><a href="#v032">0.3.2</a><a href="#v031">0.3.1</a><a href="#v030">0.3.0</a><a href="#v022">0.2.2</a><a href="#v021">0.2.1</a><a href="#v020">0.2.0</a><a href="#v018">0.1.8</a><a href="#v017">0.1.7</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.9.7 — MIT</span>
+  <span>sound_rs v0.10.0 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

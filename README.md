@@ -30,14 +30,15 @@ Works with Python 3.10+ (one stable-ABI wheel per platform).
 **Documentation:** [neksand.github.io/sound_rs](https://neksand.github.io/sound_rs/) — guides,
 API reference, CLI, benchmark methodology and [migration recipes](https://neksand.github.io/sound_rs/migration.html).
 
-**Latest release:** [0.9.7](https://github.com/Neksand/sound_rs/releases/tag/v0.9.7) — reliability,
-security and performance pass: direct single-copy decoding, source-size-bounded preallocation,
-multi-track packet filtering, zero-copy `peak`/`rms`, single-pass `join`, SIMD editing and
-streaming `write`/`convert`/`levels`, `Decoder.seek`/`position` with GIL release, `load_bytes`
-options, symlink-safe temp WAV creation and a warning-free `cargo audit`.
-[0.9.4](https://github.com/Neksand/sound_rs/releases/tag/v0.9.4)–[0.9.6](https://github.com/Neksand/sound_rs/releases/tag/v0.9.6)
-covered Windows rename safety and MCP Registry publishing; [0.9.3](https://github.com/Neksand/sound_rs/releases/tag/v0.9.3)
-added `WavWriter` and `Recorder.record_to(..., streaming=True)`.
+**Latest release:** [0.10.0](https://github.com/Neksand/sound_rs/releases/tag/v0.10.0) — pure-Rust
+**FLAC & AIFF encoding** (zero external deps), multitrack `mix`/`overlay`/`crossfade`,
+silence tools (`detect_silence`/`trim_silence`/`split_on_silence`), **ITU-R BS.1770-4 LUFS**
+loudness & normalization, RBJ biquad filters, dynamics (`compress`/`limit`/`delay`), signal
+synthesis (`sine`/`noise`/`silence`/`chirp`), and high-speed **STFT/ISTFT/Mel-spectrogram/MFCC**
+analysis via `realfft` — plus multi-format CLI/MCP `convert`/`edit`/`mix` and LUFS `levels`.
+[0.9.7](https://github.com/Neksand/sound_rs/releases/tag/v0.9.7) delivered up to 3× faster
+zero-copy editing, streaming WAV conversion (9.8× less RAM), multi-track packet filtering,
+`Decoder.seek`/`position` and symlink-safe temp files.
 For coding agents: [llms.txt](https://neksand.github.io/sound_rs/llms.txt) and [AGENTS.md](https://github.com/Neksand/sound_rs/blob/master/AGENTS.md).
 
 ---
@@ -104,15 +105,15 @@ python examples/demo.py
 | Decode to NumPy + resample | yes, one call | decode only | via ffmpeg | no |
 | Python 3.13 / 3.14 | wheels | wheels | 0.25.1 (2021) needs `audioop-lts` | original unmaintained |
 | CLI + MCP for agents | yes | no | no | no |
-| Editing (trim, join, gain, fade, normalize, levels) | **yes** | no | yes | no |
-| Mixing, effects, MP3/FLAC export | **no** | no | yes (via ffmpeg) | no |
+| Editing, mixing & silence | **yes** (`trim`, `mix`, `overlay`, `crossfade`, `split_on_silence`) | no | yes | no |
+| DSP, LUFS loudness, synthesis & STFT/Mel/MFCC | **yes** (native Rust) | no | partial effects | no |
+| Lossless export (WAV, FLAC, AIFF) | **yes** (pure Rust, no libsndfile) | yes (via libsndfile) | via ffmpeg | no |
 
-The design goal is the 90% job — **play, stream, decode, record, edit and write audio
-reliably, with nothing to install** — rather than a DAW graph or an effects library.
-Editing covers trim, join, gain in dB, linear fade, normalize and peak/RMS levels on
-float32 arrays. If you need multitrack mixing, effects or MP3/FLAC export, pydub (with
-ffmpeg) is still the right tool; for playback, datasets, recording, WAV output and
-single-clip editing, sound_rs replaces a stack of libraries with one wheel.
+The design goal is **one fast, typed, zero-ffmpeg wheel** covering playback, streaming,
+recording, multi-format decoding, lossless WAV/FLAC/AIFF writing, multitrack editing,
+BS.1770 LUFS loudness, DSP filters/dynamics, synthesis and librosa-compatible STFT/Mel/MFCC
+spectral analysis — with nothing external to install. Only lossy MP3/AAC export still calls
+for ffmpeg.
 
 ---
 

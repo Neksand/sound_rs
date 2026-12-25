@@ -32,7 +32,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <a class="brand" href="index.html">sound<span>_rs</span></a>
-  <span class="ver">v0.9.7</span>
+  <span class="ver">v0.10.0</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -56,8 +56,9 @@ Usage
   soundrs play &lt;file&gt; [--device &lt;name&gt;] [--volume &lt;0-4&gt;]
   soundrs info &lt;file&gt; [--json]
   soundrs levels &lt;file&gt; [--json]
-  soundrs convert &lt;input&gt; &lt;output.wav&gt; [--subtype pcm16|pcm24|float32] [--sample-rate &lt;hz&gt;] [--mono]
-  soundrs edit &lt;input&gt; &lt;output.wav&gt; [edit options]
+  soundrs convert &lt;input&gt; &lt;output&gt; [--subtype pcm16|pcm24|float32] [--sample-rate &lt;hz&gt;] [--mono]
+  soundrs edit &lt;input&gt; &lt;output&gt; [edit options]
+  soundrs mix &lt;output&gt; &lt;input1&gt; &lt;input2&gt; [more inputs...] [--normalize] [--subtype pcm16|pcm24|float32] [--json]
   soundrs devices
   soundrs docs
   soundrs mcp
@@ -71,23 +72,29 @@ Commands
   info     Sample rate, channels and duration.
            Reads the header when complete; decodes only when duration/format info is missing.
            --json            one line of JSON instead of the human output
-  levels   Measure peak, RMS and decibel levels in a streaming pass.
+  levels   Measure peak, RMS, decibel and ITU-R BS.1770 LUFS levels.
            --json            one line of JSON instead of the human output
-  convert  Decode any supported file and write it as WAV.
-           --subtype pcm16|pcm24|float32   sample format, default pcm16
+  convert  Decode any supported file and write WAV, FLAC or AIFF (by extension).
+           --subtype pcm16|pcm24|float32   sample format, default pcm16 (FLAC: pcm16/pcm24)
            --sample-rate &lt;hz&gt;              resample to this rate
            --mono                          downmix to mono
-  edit     Trim, gain, fade and normalize, then write WAV.
+  edit     Trim, gain, fade and normalize, then write WAV, FLAC or AIFF.
            --start &lt;s&gt; --end &lt;s&gt;            trim window in seconds (end defaults to file end)
            --gain &lt;db&gt;                      amplitude gain in dB (10 ** (db / 20))
            --fade-in &lt;s&gt; --fade-out &lt;s&gt;     linear fades in seconds
            --normalize &lt;peak&gt;               scale absolute peak to this linear amplitude
-           --subtype pcm16|pcm24|float32    sample format, default pcm16
+           --normalize-lufs &lt;lufs&gt;          scale to integrated loudness in LUFS (-100..0)
+           --subtype pcm16|pcm24|float32    sample format, default pcm16 (FLAC: pcm16/pcm24)
            --json                           print one JSON summary line
-           Order: trim, gain, fade, normalize.
+           Order: trim, gain, fade, normalize, normalize-lufs.
+  mix      Mix two or more files and write WAV, FLAC or AIFF (by extension).
+           Resamples mismatched rates to the first input&#x27;s sample rate.
+           --normalize                      scale the mixed peak to 1.0
+           --subtype pcm16|pcm24|float32    sample format, default pcm16 (FLAC: pcm16/pcm24)
+           --json                           print one JSON summary line
   devices  Output devices, one per line.
   docs     Print the documentation link.
-  mcp      Run the Model Context Protocol stdio server (audio_info, audio_levels, convert, edit_audio).
+  mcp      Run the Model Context Protocol stdio server (audio_info, audio_levels, convert, edit_audio, mix_audio).
 
 Links
   Documentation  https://neksand.github.io/sound_rs/
@@ -97,11 +104,12 @@ Links
   <tr><th>Command</th><th>What it does</th></tr>
   <tr><td class="num">soundrs play FILE</td><td>Plays a file and waits. <code>--device</code> picks an output device, <code>--volume</code> takes 0…4.</td></tr>
   <tr><td class="num">soundrs info FILE [--json]</td><td>Sample rate, channel count and duration; reads the header when complete and decodes only when duration or format information is missing. <code>--json</code> prints one machine-readable line with frames, codec and bit depth.</td></tr>
-  <tr><td class="num">soundrs levels FILE [--json]</td><td>Measures peak, RMS and dBFS levels in a bounded-memory streaming pass.</td></tr>
-  <tr><td class="num">soundrs convert IN OUT.wav</td><td>Streams any supported input to PCM16, PCM24 or float32 WAV in bounded memory via <code>--subtype</code>, with optional <code>--sample-rate</code> and <code>--mono</code>.</td></tr>
-  <tr><td class="num">soundrs edit IN OUT.wav [options]</td><td>Decodes any supported input, applies trim (<code>--start</code>/<code>--end</code> seconds), gain in dB (<code>--gain</code>), linear fades in seconds (<code>--fade-in</code>/<code>--fade-out</code>) and/or normalize (<code>--normalize PEAK</code>) in that fixed order, then writes WAV. <code>--json</code> prints one JSON summary with frames, duration, peak, RMS and bytes.</td></tr>
+  <tr><td class="num">soundrs levels FILE [--json]</td><td>Measures peak, RMS, dBFS and ITU-R BS.1770 LUFS loudness.</td></tr>
+  <tr><td class="num">soundrs convert IN OUT</td><td>Converts any supported input to WAV (streaming), FLAC or AIFF via <code>--subtype</code>, with optional <code>--sample-rate</code> and <code>--mono</code>.</td></tr>
+  <tr><td class="num">soundrs edit IN OUT [options]</td><td>Decodes any supported input, applies trim, gain, fades, peak normalize and/or <code>--normalize-lufs</code>, then writes WAV, FLAC or AIFF. <code>--json</code> prints a summary.</td></tr>
+  <tr><td class="num">soundrs mix OUT IN1 IN2 ...</td><td>Mixes two or more audio files (resampling mismatched rates) and writes WAV, FLAC or AIFF.</td></tr>
   <tr><td class="num">soundrs devices</td><td>Output devices, the default marked with <code>*</code>.</td></tr>
-  <tr><td class="num">soundrs mcp</td><td>Starts the MCP stdio server with <code>audio_info</code>, <code>audio_levels</code>, <code>convert</code> and <code>edit_audio</code> tools.</td></tr>
+  <tr><td class="num">soundrs mcp</td><td>Starts the MCP stdio server with <code>audio_info</code>, <code>audio_levels</code>, <code>convert</code>, <code>edit_audio</code> and <code>mix_audio</code> tools.</td></tr>
   <tr><td class="num">soundrs docs</td><td>Prints the documentation URL, for scripts and <code>open $(soundrs docs)</code>.</td></tr>
   <tr><td class="num">soundrs --version</td><td>Version on one line, safe to parse.</td></tr>
 </table>
@@ -137,9 +145,10 @@ $ soundrs info podcast.m4a --json
 an audio device. Tools:</p>
 <ul>
   <li><code>audio_info(path)</code> — sample rate, channels, duration, frames, codec and bit depth as JSON text.</li>
-  <li><code>audio_levels(path)</code> — peak, RMS, dBFS levels, frames and duration measured in a bounded-memory streaming pass.</li>
-  <li><code>convert(input, output, subtype=, sample_rate=, mono=)</code> — stream any supported file to WAV with optional resampling and mono downmix.</li>
-  <li><code>edit_audio(input, output, subtype=, start_seconds=, end_seconds=, gain_db=, fade_in_seconds=, fade_out_seconds=, normalize_peak=)</code> — decode, apply trim → gain → fade → normalize in seconds/dB/linear peak, write WAV and return a JSON summary with frames, duration, peak, RMS and bytes.</li>
+  <li><code>audio_levels(path)</code> — peak, RMS, dBFS, ITU-R BS.1770 LUFS, frames and duration.</li>
+  <li><code>convert(input, output, subtype=, sample_rate=, mono=)</code> — convert any supported file to WAV (streaming), FLAC or AIFF with optional resampling and mono downmix.</li>
+  <li><code>edit_audio(input, output, subtype=, start_seconds=, end_seconds=, gain_db=, fade_in_seconds=, fade_out_seconds=, normalize_peak=, normalize_lufs=)</code> — decode, apply trim → gain → fade → normalize → LUFS normalize, write WAV/FLAC/AIFF and return a JSON summary.</li>
+  <li><code>mix_audio(inputs, output, gains_db=, normalize=, subtype=)</code> — mix two or more audio files and write WAV, FLAC or AIFF.</li>
 </ul>
 <pre data-lang="json"><code>{
   &quot;mcpServers&quot;: {
@@ -166,7 +175,7 @@ output device at all.</p>
   <aside class="toc"><h2>On this page</h2><a href="#commands">Commands</a><a href="#examples">Examples</a><a href="#mcp">MCP server for AI agents</a><a href="#install-check">Checking an install</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.9.7 — MIT</span>
+  <span>sound_rs v0.10.0 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

@@ -1,6 +1,6 @@
 [package]
 name = "sound_rs"
-version = "0.9.7"
+version = "0.10.0"
 edition = "2021"
 description = "Fast Rust audio for Python — play, stream, decode, record, edit and write MP3, FLAC, WAV, M4A and Opus without ffmpeg. PyO3 bindings (Python package on PyPI)."
 license = "MIT"

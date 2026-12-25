@@ -154,12 +154,23 @@ def main():
         assert np.abs(written - original).max() < 1e-5, "write/load round-trip drifted"
         sound_rs.write(out, original[:, 0], original_rate)      # 1D mono
         assert sound_rs.get_audio_info(out)[1] == 1
+        # Pure-Rust FLAC and AIFF writing round-trip through load().
+        out_flac = os.path.join(tmp, "written.flac")
+        sound_rs.write(out_flac, original, original_rate, subtype="pcm16")
+        flac_audio, flac_rate = sound_rs.load(out_flac)
+        assert flac_rate == original_rate and flac_audio.shape == original.shape
+        assert np.abs(flac_audio - original).max() < 1e-4
+        out_aiff = os.path.join(tmp, "written.aiff")
+        sound_rs.write(out_aiff, original, original_rate, subtype="pcm16")
+        aiff_audio, aiff_rate = sound_rs.load(out_aiff)
+        assert aiff_rate == original_rate and aiff_audio.shape == original.shape
+        assert np.abs(aiff_audio - original).max() < 1e-4
         try:
-            sound_rs.write(os.path.join(tmp, "x.flac"), original, original_rate)
+            sound_rs.write(os.path.join(tmp, "x.mp3"), original, original_rate)
         except sound_rs.SoundRsError as error:
             assert error.code == "usage", error.code
         else:
-            raise AssertionError("writing FLAC must fail with usage")
+            raise AssertionError("writing MP3 must fail with usage")
         try:
             sound_rs.write(out, original.astype("float64"), original_rate)
         except TypeError:

@@ -129,13 +129,15 @@ sound_rs.write(file_path: str | os.PathLike[str], audio, sample_rate: int,
 
 Writes float32 audio to a WAV file. The array is `(frames,)` for mono or `(frames, channels)` — the same layout `load` returns, so `sound_rs.write(path, *sound_rs.load(src))` round-trips. Samples outside −1…1 are clipped. Subtypes: `pcm16`, `pcm24`, `float32`. Samples must be finite and the rate positive. See [Writing WAV files](writing.html) for memory and RIFF limits.
 
-Only `.wav` is accepted so far; any other extension raises `SoundRsError` with `code="usage"`. Returns nothing.
+Writes `.wav`, `.flac` or `.aiff`/`.aif`/`.aifc` (chosen by file extension; pure Rust, no ffmpeg or libsndfile). Subtypes: `pcm16`, `pcm24`, `float32` (FLAC is integer lossless: `pcm16`/`pcm24`). Any other extension raises `SoundRsError` with `code="usage"`. Returns nothing.
 
-The sample rate and channel count must be positive and fit the WAV header. NaN and infinity, incomplete frames, and files too large for classic RIFF are rejected with `code="usage"` before opening the destination. A file-write failure has `code="io"`. Encoding and disk I/O release the GIL after copying the array. Read-only and strided float32 arrays are accepted; float64 remains a `TypeError`.
+The sample rate and channel count must be positive and fit the container header. NaN and infinity, incomplete frames, and files too large for the container are rejected with `code="usage"` before opening the destination. A file-write failure has `code="io"`. Encoding and disk I/O release the GIL after copying the array. Read-only and strided float32 arrays are accepted; float64 remains a `TypeError`.
 
 ```
 audio, rate = sound_rs.load("take.flac")
 sound_rs.write("take.wav", audio, rate, subtype="pcm24")
+sound_rs.write("archive.flac", audio, rate, subtype="pcm24")
+sound_rs.write("master.aiff", audio, rate, subtype="float32")
 ```
 
 ## WavWriter
@@ -171,14 +173,19 @@ with sound_rs.WavWriter("long.wav", 48000, 2, "pcm24") as writer:
 ## write_bytes
 
 ```
-sound_rs.write_bytes(audio, sample_rate: int, subtype: str = "pcm16") -> bytes
+sound_rs.write_bytes(
+    audio,
+    sample_rate: int,
+    subtype: str = "pcm16",
+    format: str = "wav",
+) -> bytes
 ```
 
-Encodes the same `(frames,)` or `(frames, channels)` float32 input as [write](#write) and returns the complete WAV file as `bytes`. Nothing is written to disk. Validation and error codes match `write`; encoding releases the GIL. Useful for HTTP responses, object storage and tests.
+Encodes the same `(frames,)` or `(frames, channels)` float32 input as [write](#write) and returns the complete file as `bytes` in `wav`, `flac` or `aiff` format. Nothing is written to disk. Validation and error codes match `write`; encoding releases the GIL.
 
 ```
-raw = sound_rs.write_bytes(audio, rate, subtype="pcm24")
-open("take.wav", "wb").write(raw)
+raw_wav = sound_rs.write_bytes(audio, rate, subtype="pcm24")
+raw_flac = sound_rs.write_bytes(audio, rate, subtype="pcm16", format="flac")
 ```
 
 ## load_bytes
@@ -293,11 +300,66 @@ print(level, 20 * math.log10(level) if level else "-inf")
 sound_rs.rms(audio) -> float
 ```
 
-Returns the root mean square of all samples across every frame and channel, `sqrt(mean(sample²))`, accumulated in f64 for stability and returned as a Python float with f64 precision (not rounded back through float32). Empty audio and silence return `0.0`. Non-finite input raises `SoundRsError(code="usage")`. RMS is an aggregate across channels, not a loudness standard (LUFS) and not a per-channel array.
+Returns the root mean square of all samples across every frame and channel, `sqrt(mean(sample²))`, accumulated in f64 for stability and returned as a Python float with f64 precision (not rounded back through float32). Empty audio and silence return `0.0`. Non-finite input raises `SoundRsError(code="usage")`. RMS is an aggregate across channels; for broadcast loudness use [lufs](#lufs).
 
 ```
 print(sound_rs.rms(audio))
 ```
+
+## Mixing, channel tools & silence
+
+```
+sound_rs.mix(arrays, gains_db=None, normalize: bool = False) -> numpy.ndarray
+sound_rs.overlay(base, overlay, offset: int = 0, gain_db: float = 0.0) -> numpy.ndarray
+sound_rs.crossfade(a, b, frames: int, curve: str = "equal_power") -> numpy.ndarray
+sound_rs.reverse(audio) -> numpy.ndarray
+sound_rs.to_mono(audio) -> numpy.ndarray
+sound_rs.to_stereo(audio) -> numpy.ndarray
+sound_rs.pan(audio, position: float) -> numpy.ndarray
+sound_rs.resample(audio, sample_rate: int, target_rate: int) -> numpy.ndarray
+sound_rs.change_speed(audio, speed: float) -> numpy.ndarray
+sound_rs.detect_silence(audio, sample_rate: int, threshold_db: float = -40.0, min_silence: float = 0.3) -> list[tuple[int, int]]
+sound_rs.trim_silence(audio, sample_rate: int, threshold_db: float = -40.0, pad_frames: int = 0) -> numpy.ndarray
+sound_rs.split_on_silence(audio, sample_rate: int, threshold_db: float = -40.0, min_silence: float = 0.3, keep_silence: float = 0.1) -> list[numpy.ndarray]
+```
+
+Frame-first multitrack mixing, channel conversion, resampling and silence utilities. `mix` sums clips (upmixing mono to match stereo/multichannel tracks and zero-padding shorter clips) with optional per-track `gains_db` and peak normalization; `overlay` places a clip at frame `offset`; `crossfade` joins clips with `equal_power` or `linear` overlap. `reverse`, `to_mono`, `to_stereo`, `pan` (constant-power stereo `-1..1`), `resample` (rubato FFT) and `change_speed` (`0.0625..16.0`) return new float32 arrays and release the GIL. `detect_silence`, `trim_silence` and `split_on_silence` locate, trim or split audio around silent spans below `threshold_db`.
+
+## Loudness, DSP filters, dynamics & synthesis
+
+```
+sound_rs.lufs(audio, sample_rate: int) -> float
+sound_rs.normalize_lufs(audio, sample_rate: int, target_lufs: float = -14.0) -> numpy.ndarray
+sound_rs.lowpass(audio, sample_rate: int, cutoff_hz: float, q: float = 0.7071) -> numpy.ndarray
+sound_rs.highpass(audio, sample_rate: int, cutoff_hz: float, q: float = 0.7071) -> numpy.ndarray
+sound_rs.bandpass(audio, sample_rate: int, center_hz: float, q: float = 0.7071) -> numpy.ndarray
+sound_rs.notch(audio, sample_rate: int, center_hz: float, q: float = 10.0) -> numpy.ndarray
+sound_rs.eq_band(audio, sample_rate: int, freq_hz: float, gain_db: float, q: float = 1.0) -> numpy.ndarray
+sound_rs.low_shelf(audio, sample_rate: int, freq_hz: float, gain_db: float, q: float = 0.7071) -> numpy.ndarray
+sound_rs.high_shelf(audio, sample_rate: int, freq_hz: float, gain_db: float, q: float = 0.7071) -> numpy.ndarray
+sound_rs.dc_remove(audio, sample_rate: int) -> numpy.ndarray
+sound_rs.compress(audio, sample_rate: int, threshold_db: float = -20.0, ratio: float = 4.0, attack_ms: float = 10.0, release_ms: float = 100.0, makeup_db: float = 0.0) -> numpy.ndarray
+sound_rs.limit(audio, sample_rate: int, ceiling_db: float = -1.0, release_ms: float = 50.0) -> numpy.ndarray
+sound_rs.delay(audio, sample_rate: int, delay_ms: float = 250.0, feedback: float = 0.35, mix: float = 0.3) -> numpy.ndarray
+sound_rs.sine(frequency: float, duration: float, sample_rate: int = 44100, amplitude: float = 0.5) -> numpy.ndarray
+sound_rs.noise(duration: float, sample_rate: int = 44100, color: str = "white", amplitude: float = 0.1, seed: int | None = None) -> numpy.ndarray
+sound_rs.silence(duration: float, sample_rate: int = 44100, channels: int = 1) -> numpy.ndarray
+sound_rs.chirp(start_freq: float, end_freq: float, duration: float, sample_rate: int = 44100, amplitude: float = 0.5, logarithmic: bool = False) -> numpy.ndarray
+```
+
+`lufs` and `normalize_lufs` implement ITU-R BS.1770-4 K-weighted gated integrated loudness (returning `-inf` for silence). `lowpass`, `highpass`, `bandpass`, `notch`, `eq_band`, `low_shelf`, `high_shelf` and `dc_remove` use f64 filter state per channel. `compress`, lookahead `limit` and feedback `delay` process dynamics and time effects in Rust with the GIL released. `sine`, `noise` (`white` or `pink`, deterministic with `seed`), `silence` and `chirp` synthesize float32 signals directly.
+
+## Spectral analysis (STFT, ISTFT, Mel, MFCC)
+
+```
+sound_rs.stft(audio, n_fft: int = 2048, hop_length=None, window: str = "hann", center: bool = True) -> numpy.ndarray
+sound_rs.istft(spec, hop_length=None, window: str = "hann", center: bool = True, length=None) -> numpy.ndarray
+sound_rs.spectrogram(audio, n_fft: int = 2048, hop_length=None, power: float = 2.0, window: str = "hann", center: bool = True) -> numpy.ndarray
+sound_rs.mel_spectrogram(audio, sample_rate: int, n_fft: int = 2048, hop_length=None, n_mels: int = 128, fmin: float = 0.0, fmax=None, power: float = 2.0, window: str = "hann", center: bool = True, db: bool = False) -> numpy.ndarray
+sound_rs.mfcc(audio, sample_rate: int, n_mfcc: int = 20, n_fft: int = 2048, hop_length=None, n_mels: int = 128, fmin: float = 0.0, fmax=None, window: str = "hann", center: bool = True) -> numpy.ndarray
+```
+
+Real-to-complex FFT analysis via `realfft` with periodic windows (`hann`, `hamming`, `blackman`, `rect`) and reflect padding when `center=True`, matching librosa conventions. `stft` returns `complex64` of shape `(freq_bins, frames)` for 1D or `(channels, freq_bins, frames)` for 2D; `istft` reconstructs float32 audio with COLA window-squared normalization. `spectrogram`, `mel_spectrogram` (sparse Slaney-normalized Mel filterbank, optional `db=True`) and `mfcc` (orthonormal Type-II DCT) release the GIL.
 
 ## list_devices
 

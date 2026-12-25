@@ -32,6 +32,40 @@ __all__ = [
     "normalize",
     "peak",
     "rms",
+    "mix",
+    "overlay",
+    "crossfade",
+    "reverse",
+    "to_mono",
+    "to_stereo",
+    "pan",
+    "resample",
+    "change_speed",
+    "detect_silence",
+    "trim_silence",
+    "split_on_silence",
+    "lufs",
+    "normalize_lufs",
+    "lowpass",
+    "highpass",
+    "bandpass",
+    "notch",
+    "eq_band",
+    "low_shelf",
+    "high_shelf",
+    "dc_remove",
+    "compress",
+    "limit",
+    "delay",
+    "sine",
+    "noise",
+    "silence",
+    "chirp",
+    "stft",
+    "istft",
+    "spectrogram",
+    "mel_spectrogram",
+    "mfcc",
     "play_sine_wave",
     "cli",
     "__version__",
@@ -80,11 +114,13 @@ def write(
     sample_rate: int,
     subtype: str = "pcm16",
 ) -> None:
-    """Write `(frames,)` or `(frames, channels)` float32 to a WAV file.
+    """Write `(frames,)` or `(frames, channels)` float32 to a WAV, FLAC or AIFF file.
 
-    `subtype` is `pcm16`, `pcm24` or `float32`. Samples outside -1..1 are clipped.
-    Non-finite samples and invalid WAV dimensions raise SoundRsError(code="usage").
-    File failures use code="io". Encoding and disk I/O release the GIL.
+    Format is chosen by file extension (`.wav`, `.flac`, `.aiff`/`.aif`/`.aifc`).
+    `subtype` is `pcm16`, `pcm24` or `float32` (FLAC supports `pcm16`/`pcm24`).
+    Samples outside -1..1 are clipped. Non-finite samples and invalid dimensions
+    raise SoundRsError(code="usage"). File failures use code="io". Encoding and
+    disk I/O release the GIL.
     """
 
 def load_bytes(
@@ -104,10 +140,12 @@ def write_bytes(
     audio: npt.NDArray[np.float32],
     sample_rate: int,
     subtype: str = "pcm16",
+    format: str = "wav",
 ) -> bytes:
-    """Encode `(frames,)` or `(frames, channels)` float32 as the bytes of a WAV.
+    """Encode `(frames,)` or `(frames, channels)` float32 as WAV, FLAC or AIFF bytes.
 
-    Same layout, subtypes and validation as `write`, but nothing is saved.
+    `format` is `wav`, `flac` or `aiff`. Same layout, subtypes and validation
+    as `write`, but nothing is saved.
     """
 
 def trim(
@@ -173,6 +211,270 @@ def rms(audio: npt.NDArray[np.float32]) -> float:
     Returns the f64 result as a Python float (not rounded through float32);
     0.0 for empty audio.
     """
+
+def mix(
+    arrays: Sequence[npt.NDArray[np.float32]],
+    gains_db: Optional[Sequence[float]] = None,
+    normalize: bool = False,
+) -> npt.NDArray[np.float32]:
+    """Mix one or more clips with optional per-track dB gains and peak normalization."""
+
+def overlay(
+    base: npt.NDArray[np.float32],
+    overlay: npt.NDArray[np.float32],
+    offset: int = 0,
+    gain_db: float = 0.0,
+) -> npt.NDArray[np.float32]:
+    """Mix `overlay` onto `base` starting at frame `offset` with optional gain in dB."""
+
+def crossfade(
+    a: npt.NDArray[np.float32],
+    b: npt.NDArray[np.float32],
+    frames: int,
+    curve: str = "equal_power",
+) -> npt.NDArray[np.float32]:
+    """Join `a` and `b` with an overlap crossfade of `frames` frames (`equal_power` or `linear`)."""
+
+def reverse(audio: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
+    """Reverse frame order while preserving channel layout."""
+
+def to_mono(audio: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
+    """Average all channels into one; preserves 1D vs 2D dimensionality."""
+
+def to_stereo(audio: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
+    """Convert mono or stereo audio to a 2D `(frames, 2)` float32 array."""
+
+def pan(audio: npt.NDArray[np.float32], position: float) -> npt.NDArray[np.float32]:
+    """Constant-power stereo panning for `position` in `-1.0..1.0` (returns 2D stereo)."""
+
+def resample(
+    audio: npt.NDArray[np.float32],
+    sample_rate: int,
+    target_rate: int,
+) -> npt.NDArray[np.float32]:
+    """Resample an in-memory float32 array from `sample_rate` to `target_rate` via rubato FFT."""
+
+def change_speed(audio: npt.NDArray[np.float32], speed: float) -> npt.NDArray[np.float32]:
+    """Tape-style speed and pitch scaling (`0.0625 <= speed <= 16.0`)."""
+
+def detect_silence(
+    audio: npt.NDArray[np.float32],
+    sample_rate: int,
+    threshold_db: float = -40.0,
+    min_silence: float = 0.3,
+) -> List[Tuple[int, int]]:
+    """Detect silent `(start_frame, end_frame)` intervals below `threshold_db`."""
+
+def trim_silence(
+    audio: npt.NDArray[np.float32],
+    sample_rate: int,
+    threshold_db: float = -40.0,
+    pad_frames: int = 0,
+) -> npt.NDArray[np.float32]:
+    """Trim leading and trailing silence below `threshold_db`, keeping `pad_frames` margin."""
+
+def split_on_silence(
+    audio: npt.NDArray[np.float32],
+    sample_rate: int,
+    threshold_db: float = -40.0,
+    min_silence: float = 0.3,
+    keep_silence: float = 0.1,
+) -> List[npt.NDArray[np.float32]]:
+    """Split audio into non-silent segments separated by silent gaps."""
+
+def lufs(audio: npt.NDArray[np.float32], sample_rate: int) -> float:
+    """ITU-R BS.1770-4 K-weighted gated integrated loudness in LUFS (`-inf` for silence)."""
+
+def normalize_lufs(
+    audio: npt.NDArray[np.float32],
+    sample_rate: int,
+    target_lufs: float = -14.0,
+) -> npt.NDArray[np.float32]:
+    """Scale audio to `target_lufs` integrated loudness (leaves silence unchanged)."""
+
+def lowpass(
+    audio: npt.NDArray[np.float32],
+    sample_rate: int,
+    cutoff_hz: float,
+    q: float = 0.7071067811865476,
+) -> npt.NDArray[np.float32]:
+    """RBJ biquad low-pass filter with f64 internal state."""
+
+def highpass(
+    audio: npt.NDArray[np.float32],
+    sample_rate: int,
+    cutoff_hz: float,
+    q: float = 0.7071067811865476,
+) -> npt.NDArray[np.float32]:
+    """RBJ biquad high-pass filter with f64 internal state."""
+
+def bandpass(
+    audio: npt.NDArray[np.float32],
+    sample_rate: int,
+    center_hz: float,
+    q: float = 0.7071067811865476,
+) -> npt.NDArray[np.float32]:
+    """RBJ biquad band-pass filter with f64 internal state."""
+
+def notch(
+    audio: npt.NDArray[np.float32],
+    sample_rate: int,
+    center_hz: float,
+    q: float = 10.0,
+) -> npt.NDArray[np.float32]:
+    """RBJ biquad notch filter with f64 internal state."""
+
+def eq_band(
+    audio: npt.NDArray[np.float32],
+    sample_rate: int,
+    freq_hz: float,
+    gain_db: float,
+    q: float = 1.0,
+) -> npt.NDArray[np.float32]:
+    """RBJ peaking EQ filter with f64 internal state."""
+
+def low_shelf(
+    audio: npt.NDArray[np.float32],
+    sample_rate: int,
+    freq_hz: float,
+    gain_db: float,
+    q: float = 0.7071067811865476,
+) -> npt.NDArray[np.float32]:
+    """RBJ low-shelf EQ filter with f64 internal state."""
+
+def high_shelf(
+    audio: npt.NDArray[np.float32],
+    sample_rate: int,
+    freq_hz: float,
+    gain_db: float,
+    q: float = 0.7071067811865476,
+) -> npt.NDArray[np.float32]:
+    """RBJ high-shelf EQ filter with f64 internal state."""
+
+def dc_remove(
+    audio: npt.NDArray[np.float32],
+    sample_rate: int,
+) -> npt.NDArray[np.float32]:
+    """Remove DC offset with a 20 Hz first-order high-pass filter."""
+
+def compress(
+    audio: npt.NDArray[np.float32],
+    sample_rate: int,
+    threshold_db: float = -20.0,
+    ratio: float = 4.0,
+    attack_ms: float = 10.0,
+    release_ms: float = 100.0,
+    makeup_db: float = 0.0,
+) -> npt.NDArray[np.float32]:
+    """Linked-channel dynamic range compressor with smooth attack/release envelope."""
+
+def limit(
+    audio: npt.NDArray[np.float32],
+    sample_rate: int,
+    ceiling_db: float = -1.0,
+    release_ms: float = 50.0,
+) -> npt.NDArray[np.float32]:
+    """Lookahead peak limiter guaranteeing peak output at or below `ceiling_db`."""
+
+def delay(
+    audio: npt.NDArray[np.float32],
+    sample_rate: int,
+    delay_ms: float = 250.0,
+    feedback: float = 0.35,
+    mix: float = 0.3,
+) -> npt.NDArray[np.float32]:
+    """Per-channel feedback delay / echo effect."""
+
+def sine(
+    frequency: float,
+    duration: float,
+    sample_rate: int = 44100,
+    amplitude: float = 0.5,
+) -> npt.NDArray[np.float32]:
+    """Generate a 1D float32 sine wave."""
+
+def noise(
+    duration: float,
+    sample_rate: int = 44100,
+    color: str = "white",
+    amplitude: float = 0.1,
+    seed: Optional[int] = None,
+) -> npt.NDArray[np.float32]:
+    """Generate 1D float32 `white` or `pink` noise (deterministic when `seed` is given)."""
+
+def silence(
+    duration: float,
+    sample_rate: int = 44100,
+    channels: int = 1,
+) -> npt.NDArray[np.float32]:
+    """Generate silence as 1D `(frames,)` when `channels == 1` or 2D `(frames, channels)`."""
+
+def chirp(
+    start_freq: float,
+    end_freq: float,
+    duration: float,
+    sample_rate: int = 44100,
+    amplitude: float = 0.5,
+    logarithmic: bool = False,
+) -> npt.NDArray[np.float32]:
+    """Generate a linear or logarithmic 1D float32 frequency sweep."""
+
+def stft(
+    audio: npt.NDArray[np.float32],
+    n_fft: int = 2048,
+    hop_length: Optional[int] = None,
+    window: str = "hann",
+    center: bool = True,
+) -> npt.NDArray[np.complex64]:
+    """Short-Time Fourier Transform (`complex64`, shape `(freq_bins, frames)` or `(channels, freq_bins, frames)`)."""
+
+def istft(
+    spec: npt.NDArray[np.complex64],
+    hop_length: Optional[int] = None,
+    window: str = "hann",
+    center: bool = True,
+    length: Optional[int] = None,
+) -> npt.NDArray[np.float32]:
+    """Inverse STFT with COLA overlap-add normalization returning float32 audio."""
+
+def spectrogram(
+    audio: npt.NDArray[np.float32],
+    n_fft: int = 2048,
+    hop_length: Optional[int] = None,
+    power: float = 2.0,
+    window: str = "hann",
+    center: bool = True,
+) -> npt.NDArray[np.float32]:
+    """Magnitude (`power=1.0`) or power (`power=2.0`) STFT spectrogram."""
+
+def mel_spectrogram(
+    audio: npt.NDArray[np.float32],
+    sample_rate: int,
+    n_fft: int = 2048,
+    hop_length: Optional[int] = None,
+    n_mels: int = 128,
+    fmin: float = 0.0,
+    fmax: Optional[float] = None,
+    power: float = 2.0,
+    window: str = "hann",
+    center: bool = True,
+    db: bool = False,
+) -> npt.NDArray[np.float32]:
+    """Slaney-normalized Mel spectrogram (`db=True` applies power-to-dB with 80 dB top_db)."""
+
+def mfcc(
+    audio: npt.NDArray[np.float32],
+    sample_rate: int,
+    n_mfcc: int = 20,
+    n_fft: int = 2048,
+    hop_length: Optional[int] = None,
+    n_mels: int = 128,
+    fmin: float = 0.0,
+    fmax: Optional[float] = None,
+    window: str = "hann",
+    center: bool = True,
+) -> npt.NDArray[np.float32]:
+    """Mel-Frequency Cepstral Coefficients via orthonormal Type-II DCT on log-mel power."""
 
 def load_many(
     paths: Sequence[_Path],
