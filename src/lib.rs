@@ -1552,8 +1552,9 @@ fn stft<'py>(
 
 /// Inverse STFT: 2D complex64 `(freq_bins, time_frames)` returns 1D `(frames,)`;
 /// 3D `(channels, freq_bins, time_frames)` returns 2D `(frames, channels)`.
+/// Pass `n_fft` to reconstruct odd FFT sizes; otherwise `2 * (freq_bins - 1)`.
 #[pyfunction]
-#[pyo3(signature = (spec, hop_length=None, window="hann", center=true, length=None))]
+#[pyo3(signature = (spec, hop_length=None, window="hann", center=true, length=None, n_fft=None))]
 fn istft<'py>(
     py: Python<'py>,
     spec: Bound<'_, PyAny>,
@@ -1561,6 +1562,7 @@ fn istft<'py>(
     window: &str,
     center: bool,
     length: Option<i64>,
+    n_fft: Option<i64>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let input = complex_spectrum_input(&spec)?;
     let hop_length = match hop_length {
@@ -1569,6 +1571,10 @@ fn istft<'py>(
     };
     let length = match length {
         Some(len) => Some(non_negative_usize(len, "length")?),
+        None => None,
+    };
+    let n_fft = match n_fft {
+        Some(n_fft) => Some(non_negative_usize(n_fft, "n_fft")?),
         None => None,
     };
     let window = spectral::Window::parse(window).map_err(edit_error)?;
@@ -1591,6 +1597,7 @@ fn istft<'py>(
                 window,
                 center,
                 length,
+                n_fft,
             )
         })
         .map_err(edit_error)?;

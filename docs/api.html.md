@@ -353,13 +353,13 @@ sound_rs.chirp(start_freq: float, end_freq: float, duration: float, sample_rate:
 
 ```
 sound_rs.stft(audio, n_fft: int = 2048, hop_length=None, window: str = "hann", center: bool = True) -> numpy.ndarray
-sound_rs.istft(spec, hop_length=None, window: str = "hann", center: bool = True, length=None) -> numpy.ndarray
+sound_rs.istft(spec, hop_length=None, window: str = "hann", center: bool = True, length=None, n_fft=None) -> numpy.ndarray
 sound_rs.spectrogram(audio, n_fft: int = 2048, hop_length=None, power: float = 2.0, window: str = "hann", center: bool = True) -> numpy.ndarray
 sound_rs.mel_spectrogram(audio, sample_rate: int, n_fft: int = 2048, hop_length=None, n_mels: int = 128, fmin: float = 0.0, fmax=None, power: float = 2.0, window: str = "hann", center: bool = True, db: bool = False) -> numpy.ndarray
 sound_rs.mfcc(audio, sample_rate: int, n_mfcc: int = 20, n_fft: int = 2048, hop_length=None, n_mels: int = 128, fmin: float = 0.0, fmax=None, window: str = "hann", center: bool = True) -> numpy.ndarray
 ```
 
-Real-to-complex FFT analysis via `realfft` with periodic windows (`hann`, `hamming`, `blackman`, `rect`) and reflect padding when `center=True`, matching librosa conventions. `stft` returns `complex64` of shape `(freq_bins, frames)` for 1D or `(channels, freq_bins, frames)` for 2D; `istft` reconstructs float32 audio with COLA window-squared normalization. `spectrogram`, `mel_spectrogram` (sparse Slaney-normalized Mel filterbank, optional `db=True`) and `mfcc` (orthonormal Type-II DCT) release the GIL.
+Real-to-complex FFT analysis via `realfft` with periodic windows (`hann`, `hamming`, `blackman`, `rect`) and reflect padding when `center=True`, matching librosa conventions. `stft` returns `complex64` of shape `(freq_bins, frames)` for 1D or `(channels, freq_bins, frames)` for 2D; `istft` reconstructs float32 audio with COLA window-squared normalization. Pass `n_fft` to `istft` for odd FFT sizes (otherwise it is inferred as `2 * (freq_bins - 1)`). `spectrogram`, `mel_spectrogram` (sparse Slaney-normalized Mel filterbank, optional `db=True`) and `mfcc` (orthonormal Type-II DCT) release the GIL.
 
 ## list_devices
 

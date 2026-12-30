@@ -434,8 +434,12 @@ def istft(
     window: str = "hann",
     center: bool = True,
     length: Optional[int] = None,
+    n_fft: Optional[int] = None,
 ) -> npt.NDArray[np.float32]:
-    """Inverse STFT with COLA overlap-add normalization returning float32 audio."""
+    """Inverse STFT with COLA overlap-add normalization returning float32 audio.
+
+    Pass `n_fft` to reconstruct odd FFT sizes; otherwise it is `2 * (freq_bins - 1)`.
+    """
 
 def spectrogram(
     audio: npt.NDArray[np.float32],

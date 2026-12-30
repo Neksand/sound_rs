@@ -809,6 +809,27 @@ class SpectralV010Tests(V010TestCase):
         sound_rs.stft(self.stereo, self.n_fft, self.hop)
         np.testing.assert_array_equal(self.stereo, original)
 
+    def test_stft_istft_roundtrip_odd_n_fft(self):
+        x = np.sin(np.arange(1000, dtype=np.float32) * np.float32(0.17)) * np.float32(0.2)
+        for n_fft in (127, 255):
+            spec = sound_rs.stft(x, n_fft=n_fft, hop_length=31)
+            self.assertEqual(spec.shape[0], n_fft // 2 + 1)
+            restored = sound_rs.istft(
+                spec, hop_length=31, length=len(x), n_fft=n_fft
+            )
+            self.assert_array_contract(restored, (len(x),))
+            self.assertLess(float(np.max(np.abs(restored - x))), 1e-5)
+        spec = sound_rs.stft(x, n_fft=127, hop_length=31)
+        self.assert_code(
+            "usage", sound_rs.istft, spec, hop_length=31, n_fft=128
+        )
+        self.assert_code(
+            "usage", sound_rs.istft, spec, hop_length=31, n_fft=1
+        )
+        self.assert_code(
+            "usage", sound_rs.istft, spec, hop_length=31, n_fft=-1
+        )
+
     def test_stft_istft_validation_and_dtypes(self):
         spec = sound_rs.stft(self.mono, self.n_fft, self.hop)
 

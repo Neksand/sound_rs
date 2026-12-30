@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.1
+
+- **Spectral fix:** `istft` accepts an optional `n_fft` so STFT/ISTFT round-trips reconstruct odd FFT sizes exactly, preserving the last bin's imaginary part when `n_fft` is odd. Without `n_fft`, it still infers `2 * (freq_bins - 1)`.
+
 ## 0.10.0
 
 - **Multi-format lossless writing (zero new deps):** `write()` and `write_bytes(..., format=)` now encode pure-Rust RFC 9639 **FLAC** (16/24-bit, 1–8 ch, fixed predictors 0..4, mid-side stereo, Rice/Rice2, CRC-8/16) and **AIFF / AIFF-C** (PCM16, PCM24, float32) alongside WAV.

@@ -1169,7 +1169,7 @@ signals directly.</p>
 <h2 id="spectral">Spectral analysis (STFT, ISTFT, Mel, MFCC)</h2>
 """ + code("""
 sound_rs.stft(audio, n_fft: int = 2048, hop_length=None, window: str = "hann", center: bool = True) -> numpy.ndarray
-sound_rs.istft(spec, hop_length=None, window: str = "hann", center: bool = True, length=None) -> numpy.ndarray
+sound_rs.istft(spec, hop_length=None, window: str = "hann", center: bool = True, length=None, n_fft=None) -> numpy.ndarray
 sound_rs.spectrogram(audio, n_fft: int = 2048, hop_length=None, power: float = 2.0, window: str = "hann", center: bool = True) -> numpy.ndarray
 sound_rs.mel_spectrogram(audio, sample_rate: int, n_fft: int = 2048, hop_length=None, n_mels: int = 128, fmin: float = 0.0, fmax=None, power: float = 2.0, window: str = "hann", center: bool = True, db: bool = False) -> numpy.ndarray
 sound_rs.mfcc(audio, sample_rate: int, n_mfcc: int = 20, n_fft: int = 2048, hop_length=None, n_mels: int = 128, fmin: float = 0.0, fmax=None, window: str = "hann", center: bool = True) -> numpy.ndarray
@@ -1179,7 +1179,9 @@ sound_rs.mfcc(audio, sample_rate: int, n_mfcc: int = 20, n_fft: int = 2048, hop_
 reflect padding when <code>center=True</code>, matching librosa conventions. <code>stft</code>
 returns <code>complex64</code> of shape <code>(freq_bins, frames)</code> for 1D or
 <code>(channels, freq_bins, frames)</code> for 2D; <code>istft</code> reconstructs float32
-audio with COLA window-squared normalization. <code>spectrogram</code>,
+audio with COLA window-squared normalization. Pass <code>n_fft</code> to
+<code>istft</code> for odd FFT sizes (otherwise it is inferred as
+<code>2 * (freq_bins - 1)</code>). <code>spectrogram</code>,
 <code>mel_spectrogram</code> (sparse Slaney-normalized Mel filterbank, optional
 <code>db=True</code>) and <code>mfcc</code> (orthonormal Type-II DCT) release the GIL.</p>
 <h2 id="list-devices">list_devices</h2>
@@ -1565,6 +1567,14 @@ page(
     """
 <p class="kicker">12 · Reference</p>
 <h1>Changelog</h1>
+<h2 id="v0101">0.10.1</h2>
+<p class="kicker">Odd-length STFT/ISTFT round-trip fix</p>
+<ul>
+  <li><strong>Spectral fix:</strong> <code>istft</code> accepts an optional
+      <code>n_fft</code> so STFT/ISTFT round-trips reconstruct odd FFT sizes exactly,
+      preserving the last bin's imaginary part when <code>n_fft</code> is odd.
+      Without <code>n_fft</code>, it still infers <code>2 * (freq_bins - 1)</code>.</li>
+</ul>
 <h2 id="v0100">0.10.0</h2>
 <p class="kicker">Pure-Rust FLAC/AIFF encoding, multitrack mixing, BS.1770 LUFS, DSP effects, synthesis &amp; spectral analysis</p>
 <ul>

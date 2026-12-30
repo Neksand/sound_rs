@@ -32,7 +32,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <a class="brand" href="index.html">sound<span>_rs</span></a>
-  <span class="ver">v0.10.0</span>
+  <span class="ver">v0.10.1</span>
   <nav aria-label="External">
     <button type="button" data-search>Search <kbd>/</kbd></button>
     <a href="https://pypi.org/project/sound-rs/">PyPI</a>
@@ -368,7 +368,7 @@ signals directly.</p>
 
 <h2 id="spectral">Spectral analysis (STFT, ISTFT, Mel, MFCC)</h2>
 <pre data-lang=""><code>sound_rs.stft(audio, n_fft: int = <span class="tok-num">2048</span>, hop_length=<span class="tok-key">None</span>, window: str = <span class="tok-str">&quot;hann&quot;</span>, center: bool = <span class="tok-key">True</span>) -&gt; numpy.ndarray
-sound_rs.istft(spec, hop_length=<span class="tok-key">None</span>, window: str = <span class="tok-str">&quot;hann&quot;</span>, center: bool = <span class="tok-key">True</span>, length=<span class="tok-key">None</span>) -&gt; numpy.ndarray
+sound_rs.istft(spec, hop_length=<span class="tok-key">None</span>, window: str = <span class="tok-str">&quot;hann&quot;</span>, center: bool = <span class="tok-key">True</span>, length=<span class="tok-key">None</span>, n_fft=<span class="tok-key">None</span>) -&gt; numpy.ndarray
 sound_rs.spectrogram(audio, n_fft: int = <span class="tok-num">2048</span>, hop_length=<span class="tok-key">None</span>, power: float = <span class="tok-num">2.0</span>, window: str = <span class="tok-str">&quot;hann&quot;</span>, center: bool = <span class="tok-key">True</span>) -&gt; numpy.ndarray
 sound_rs.mel_spectrogram(audio, sample_rate: int, n_fft: int = <span class="tok-num">2048</span>, hop_length=<span class="tok-key">None</span>, n_mels: int = <span class="tok-num">128</span>, fmin: float = <span class="tok-num">0.0</span>, fmax=<span class="tok-key">None</span>, power: float = <span class="tok-num">2.0</span>, window: str = <span class="tok-str">&quot;hann&quot;</span>, center: bool = <span class="tok-key">True</span>, db: bool = <span class="tok-key">False</span>) -&gt; numpy.ndarray
 sound_rs.mfcc(audio, sample_rate: int, n_mfcc: int = <span class="tok-num">20</span>, n_fft: int = <span class="tok-num">2048</span>, hop_length=<span class="tok-key">None</span>, n_mels: int = <span class="tok-num">128</span>, fmin: float = <span class="tok-num">0.0</span>, fmax=<span class="tok-key">None</span>, window: str = <span class="tok-str">&quot;hann&quot;</span>, center: bool = <span class="tok-key">True</span>) -&gt; numpy.ndarray</code></pre>
@@ -377,7 +377,9 @@ sound_rs.mfcc(audio, sample_rate: int, n_mfcc: int = <span class="tok-num">20</s
 reflect padding when <code>center=True</code>, matching librosa conventions. <code>stft</code>
 returns <code>complex64</code> of shape <code>(freq_bins, frames)</code> for 1D or
 <code>(channels, freq_bins, frames)</code> for 2D; <code>istft</code> reconstructs float32
-audio with COLA window-squared normalization. <code>spectrogram</code>,
+audio with COLA window-squared normalization. Pass <code>n_fft</code> to
+<code>istft</code> for odd FFT sizes (otherwise it is inferred as
+<code>2 * (freq_bins - 1)</code>). <code>spectrogram</code>,
 <code>mel_spectrogram</code> (sparse Slaney-normalized Mel filterbank, optional
 <code>db=True</code>) and <code>mfcc</code> (orthonormal Type-II DCT) release the GIL.</p>
 <h2 id="list-devices">list_devices</h2>
@@ -494,7 +496,7 @@ the input and prepares it for the device, then returns while playback continues.
   <aside class="toc"><h2>On this page</h2><a href="#module">Module</a><a href="#play-audio">play_audio</a><a href="#is-supported-format">is_supported_format</a><a href="#get-audio-info">get_audio_info</a><a href="#probe">probe</a><a href="#load">load</a><a href="#load-many">load_many</a><a href="#play-array">play_array</a><a href="#play-sine-wave">play_sine_wave</a><a href="#cli">cli</a><a href="#write">write</a><a href="#wavwriter">WavWriter</a><a href="#write-bytes">write_bytes</a><a href="#load-bytes">load_bytes</a><a href="#trim">trim</a><a href="#join">join</a><a href="#gain">gain</a><a href="#fade">fade</a><a href="#normalize">normalize</a><a href="#peak">peak</a><a href="#rms">rms</a><a href="#mixing-and-silence">Mixing, channel tools &amp; silence</a><a href="#lufs">Loudness, DSP filters, dynamics &amp; synthesis</a><a href="#spectral">Spectral analysis (STFT, ISTFT, Mel, MFCC)</a><a href="#list-devices">list_devices</a><a href="#recorder">Recorder</a><a href="#list-input-devices">list_input_devices</a><a href="#decoder">Decoder</a><a href="#player">Player</a><a href="#exceptions">Exceptions</a></aside>
 </div>
 <footer>
-  <span>sound_rs v0.10.0 — MIT</span>
+  <span>sound_rs v0.10.1 — MIT</span>
   <a href="https://github.com/Neksand/sound_rs">Source</a>
   <a href="https://pypi.org/project/sound-rs/">PyPI</a>
   <a href="https://github.com/Neksand/sound_rs/issues">Issues</a>

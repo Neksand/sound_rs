@@ -30,7 +30,9 @@ Works with Python 3.10+ (one stable-ABI wheel per platform).
 **Documentation:** [neksand.github.io/sound_rs](https://neksand.github.io/sound_rs/) — guides,
 API reference, CLI, benchmark methodology and [migration recipes](https://neksand.github.io/sound_rs/migration.html).
 
-**Latest release:** [0.10.0](https://github.com/Neksand/sound_rs/releases/tag/v0.10.0) — pure-Rust
+**Latest release:** [0.10.1](https://github.com/Neksand/sound_rs/releases/tag/v0.10.1) — `istft` now
+reconstructs odd FFT sizes exactly via an optional `n_fft` argument.
+[0.10.0](https://github.com/Neksand/sound_rs/releases/tag/v0.10.0) — pure-Rust
 **FLAC & AIFF encoding** (zero external deps), multitrack `mix`/`overlay`/`crossfade`,
 silence tools (`detect_silence`/`trim_silence`/`split_on_silence`), **ITU-R BS.1770-4 LUFS**
 loudness & normalization, RBJ biquad filters, dynamics (`compress`/`limit`/`delay`), signal

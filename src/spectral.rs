@@ -283,6 +283,7 @@ pub(crate) fn istft(
     window: Window,
     center: bool,
     length: Option<usize>,
+    n_fft: Option<usize>,
 ) -> Result<Vec<f32>, String> {
     if channels == 0 {
         return Err("Channel count must be positive".to_string());
@@ -290,9 +291,23 @@ pub(crate) fn istft(
     if freq_bins < 2 {
         return Err(format!("freq_bins must be at least 2, got {freq_bins}"));
     }
-    let n_fft = (freq_bins - 1)
-        .checked_mul(2)
-        .ok_or_else(|| "freq_bins is too large".to_string())?;
+    let n_fft = match n_fft {
+        Some(n_fft) => {
+            if n_fft < 2 {
+                return Err(format!("n_fft must be at least 2, got {n_fft}"));
+            }
+            if freq_bins != n_fft / 2 + 1 {
+                return Err(format!(
+                    "freq_bins {freq_bins} does not match n_fft {n_fft} (expected {})",
+                    n_fft / 2 + 1
+                ));
+            }
+            n_fft
+        }
+        None => (freq_bins - 1)
+            .checked_mul(2)
+            .ok_or_else(|| "freq_bins is too large".to_string())?,
+    };
     let hop = hop_length.unwrap_or((n_fft / 4).max(1));
     if hop == 0 {
         return Err("hop_length must be at least 1".to_string());
@@ -377,9 +392,12 @@ pub(crate) fn istft(
                 for (bin, slot) in spectrum.iter_mut().enumerate() {
                     *slot = spec[channel_base + bin * time_frames + frame];
                 }
-                // The real inverse ignores imaginary DC/Nyquist components.
+                // The real inverse ignores imaginary DC and Nyquist components;
+                // odd n_fft has no Nyquist bin, so its last bin is an ordinary one.
                 spectrum[0].im = 0.0;
-                spectrum[freq_bins - 1].im = 0.0;
+                if n_fft % 2 == 0 {
+                    spectrum[freq_bins - 1].im = 0.0;
+                }
                 c2r.process_with_scratch(&mut spectrum, &mut time_buf, &mut scratch)
                     .map_err(|error| format!("ISTFT failed: {error}"))?;
                 let base = frame * hop;
@@ -879,6 +897,7 @@ mod tests {
                 window,
                 true,
                 Some(frames),
+                None,
             )
             .unwrap();
             assert_eq!(restored.len(), frames);
@@ -904,12 +923,67 @@ mod tests {
                 window,
                 true,
                 Some(frames),
+                None,
             )
             .unwrap();
             assert_eq!(restored.len(), frames * 2);
             let error = max_abs_diff(&stereo, &restored);
             assert!(error < 1e-5, "{window:?} stereo roundtrip error {error}");
         }
+    }
+
+    #[test]
+    fn stft_istft_roundtrip_odd_n_fft() {
+        let sample_rate = 16000;
+        let frames = 1000;
+        let hop = 31;
+        let signal = sine(440.0, sample_rate, frames, 0.2);
+        for n_fft in [127, 255] {
+            let spec = stft(&signal, 1, n_fft, Some(hop), Window::Hann, true).unwrap();
+            assert_eq!(spec.freq_bins, n_fft / 2 + 1);
+            let restored = istft(
+                &spec.data,
+                1,
+                spec.freq_bins,
+                spec.time_frames,
+                Some(hop),
+                Window::Hann,
+                true,
+                Some(frames),
+                Some(n_fft),
+            )
+            .unwrap();
+            assert_eq!(restored.len(), frames);
+            let error = max_abs_diff(&signal, &restored);
+            assert!(error < 1e-5, "n_fft {n_fft} roundtrip error {error}");
+        }
+        let spec = stft(&signal, 1, 127, Some(hop), Window::Hann, true).unwrap();
+        assert!(istft(
+            &spec.data,
+            1,
+            spec.freq_bins,
+            spec.time_frames,
+            Some(hop),
+            Window::Hann,
+            true,
+            None,
+            Some(128),
+        )
+        .unwrap_err()
+        .contains("does not match"));
+        assert!(istft(
+            &spec.data,
+            1,
+            spec.freq_bins,
+            spec.time_frames,
+            Some(hop),
+            Window::Hann,
+            true,
+            None,
+            Some(1),
+        )
+        .unwrap_err()
+        .contains("n_fft"));
     }
 
     #[test]
@@ -929,6 +1003,7 @@ mod tests {
             Window::Hann,
             true,
             None,
+            None,
         )
         .unwrap();
         let expected_default = hop * (spec.time_frames - 1);
@@ -944,6 +1019,7 @@ mod tests {
             Window::Hann,
             true,
             Some(500),
+            None,
         )
         .unwrap();
         assert_eq!(short.len(), 500);
@@ -959,6 +1035,7 @@ mod tests {
             Window::Hann,
             true,
             Some(long_len),
+            None,
         )
         .unwrap();
         assert_eq!(long.len(), long_len);
@@ -987,6 +1064,7 @@ mod tests {
             Window::Hamming,
             false,
             Some(aligned_frames),
+            None,
         )
         .unwrap();
         assert_eq!(restored.len(), aligned_frames);
@@ -1004,6 +1082,7 @@ mod tests {
             Window::Hann,
             false,
             Some(aligned_frames),
+            None,
         )
         .unwrap();
         let start = n_fft;
@@ -1030,6 +1109,7 @@ mod tests {
             Window::Hamming,
             false,
             Some(frames),
+            None,
         )
         .unwrap();
         let covered_frames = (spec.time_frames - 1) * hop + n_fft;
@@ -1047,28 +1127,38 @@ mod tests {
     #[test]
     fn istft_validates_shape_and_values() {
         let spectrum = vec![Complex32::new(0.0, 0.0); 5 * 2];
-        assert!(istft(&spectrum, 1, 1, 2, None, Window::Hann, true, None)
-            .unwrap_err()
-            .contains("freq_bins"));
-        assert!(istft(&spectrum, 1, 5, 2, Some(0), Window::Hann, true, None)
-            .unwrap_err()
-            .contains("hop_length"));
-        assert!(istft(&spectrum, 1, 5, 3, Some(2), Window::Hann, true, None)
-            .unwrap_err()
-            .contains("does not match"));
+        assert!(
+            istft(&spectrum, 1, 1, 2, None, Window::Hann, true, None, None)
+                .unwrap_err()
+                .contains("freq_bins")
+        );
+        assert!(
+            istft(&spectrum, 1, 5, 2, Some(0), Window::Hann, true, None, None)
+                .unwrap_err()
+                .contains("hop_length")
+        );
+        assert!(
+            istft(&spectrum, 1, 5, 3, Some(2), Window::Hann, true, None, None)
+                .unwrap_err()
+                .contains("does not match")
+        );
         let mut bad_real = spectrum.clone();
         bad_real[3] = Complex32::new(f32::NAN, 0.0);
-        assert!(istft(&bad_real, 1, 5, 2, Some(2), Window::Hann, true, None)
-            .unwrap_err()
-            .contains("non-finite"));
+        assert!(
+            istft(&bad_real, 1, 5, 2, Some(2), Window::Hann, true, None, None)
+                .unwrap_err()
+                .contains("non-finite")
+        );
         let mut bad_imag = spectrum.clone();
         bad_imag[4] = Complex32::new(0.0, f32::INFINITY);
-        assert!(istft(&bad_imag, 1, 5, 2, Some(2), Window::Hann, true, None)
-            .unwrap_err()
-            .contains("non-finite"));
-        assert!(istft(&[], 0, 5, 0, Some(2), Window::Hann, true, None).is_err());
+        assert!(
+            istft(&bad_imag, 1, 5, 2, Some(2), Window::Hann, true, None, None)
+                .unwrap_err()
+                .contains("non-finite")
+        );
+        assert!(istft(&[], 0, 5, 0, Some(2), Window::Hann, true, None, None).is_err());
 
-        let empty = istft(&[], 1, 5, 0, Some(2), Window::Hann, true, Some(7)).unwrap();
+        let empty = istft(&[], 1, 5, 0, Some(2), Window::Hann, true, Some(7), None).unwrap();
         assert_eq!(empty, vec![0.0; 7]);
     }
 
