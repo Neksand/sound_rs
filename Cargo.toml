@@ -10,7 +10,7 @@ documentation = "https://neksand.github.io/sound_rs/"
 readme = "README.md"
 keywords = ["audio", "pyo3", "python", "playback", "dsp"]
 categories = ["multimedia::audio", "api-bindings"]
-include = ["src/**", "Cargo.toml", "README.md", "LICENSE", "sound_rs.pyi"]
+include = ["/src/**", "/Cargo.toml", "/README.md", "/LICENSE", "/sound_rs.pyi"]
 
 [package.metadata.docs.rs]
 features = ["pyo3/extension-module"]
